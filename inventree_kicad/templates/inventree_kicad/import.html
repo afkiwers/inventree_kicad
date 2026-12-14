@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import KiCad symbols · InvenTree</title>
+<style>
+body { margin:0; background:#f4f6f9; color:#203249; font:15px/1.5 system-ui,sans-serif }
+main { margin:auto; max-width:1100px; padding:32px 4% }
+h1 { margin:12px 0; font-size:28px }
+h2 { font-size:19px; margin:0 0 14px }
+section { background:white; padding:22px; border:1px solid #dce3eb; border-radius:8px; margin:16px 0; overflow:auto }
+button,select,input { font:inherit; padding:7px; max-width:100%; box-sizing:border-box }
+select,input { border:1px solid #aabacc; border-radius:4px; background:white }
+button { border:0; border-radius:5px; padding:9px 16px; cursor:pointer; background:#15649a; color:white }
+button.secondary { color:#18547b; background:#e6eef6 }
+button:disabled { opacity:.5; cursor:default }
+input[type=checkbox] { width:17px; height:17px; vertical-align:middle }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px }
+.grid select { display:block; width:100%; margin-top:4px }
+table { border-collapse:collapse; width:100%; margin:14px 0 }
+td,th { padding:9px; text-align:left; border-bottom:1px solid #dce3eb; overflow-wrap:anywhere; white-space:pre-wrap }
+th { font-size:13px; background:#edf3f7 }
+.error { color:#a12d21 }
+strong { color:#116448 }
+a { color:#18547b }
+</style>
+</head>
+<body><main>
+<a href="/">InvenTree</a>
+<h1>Import KiCad symbols</h1>
+<form id="upload">{% csrf_token %}
+<input aria-label="Symbol library" type="file" name="library" accept=".kicad_sym" required>
+<button>Scan library</button>
+</form>
+<p role="status" id="status"></p>
+<section id="options" hidden>
+<h2>Match and map properties</h2>
+<p>Match an existing manufacturer by exact name and full part number. Blank properties keep existing values.</p>
+<div id="identity" class="grid"></div>
+<details open><summary>Parameter mappings</summary>
+<div id="mappings"></div>
+<button id="add" class="secondary">Add mapping</button>
+</details>
+</section>
+<section id="selection" hidden>
+<h2>Select symbols</h2>
+<input type="search" id="search" placeholder="Filter by symbol or MPN" aria-label="Filter symbols">
+<span id="count"></span>
+<table><thead><tr><th>Import</th><th>Symbol</th><th>Manufacturer</th><th>MPN</th><th>Category</th></tr></thead>
+<tbody id="symbols"></tbody></table>
+<button id="preview">Preview selection</button>
+</section>
+<section id="review" hidden></section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const statusLine = byId('status');
+let data, fields, manufacturer, mpn, description, category;
+let choices = [];
+let mappings = [];
+
+function element(tag, text) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    return node;
+}
+function select(label, options, empty, defaults = []) {
+    const input = element('select');
+    input.setAttribute('aria-label', label);
+    input.add(new Option(empty, ''));
+    for (const [key, text] of options) input.add(new Option(text, key));
+    const match = defaults.find(key => options.some(pair => pair[0] === key));
+    if (match) input.value = match;
+    return input;
+}
+function control(label, ...args) {
+    const wrapper = element('label', label);
+    const input = select(label, ...args);
+    wrapper.append(input);
+    byId('identity').append(wrapper);
+    return input;
+}
+function clearReview() {
+    byId('review').replaceChildren();
+    byId('review').hidden = true;
+}
+async function request(action, rows) {
+    const scan = action === 'scan';
+    const body = scan ? new FormData(byId('upload')) : JSON.stringify({action, rows});
+    if (scan) body.set('action', action);
+    const headers = {'X-CSRFToken': byId('upload').elements.csrfmiddlewaretoken.value};
+    if (!scan) headers['Content-Type'] = 'application/json';
+    document.querySelector('main').inert = true;
+    statusLine.textContent = 'Working…';
+    statusLine.className = '';
+    try {
+        const response = await fetch(location.pathname, {method:'POST', headers, body});
+        const payload = await response.json();
+        if (!response.ok) throw Error(payload.detail || 'Review the request and try again.');
+        statusLine.textContent = '';
+        return payload;
+    } finally {
+        document.querySelector('main').inert = false;
+    }
+}
+function report(error) {
+    statusLine.textContent = error.message;
+    statusLine.className = 'error';
+    statusLine.scrollIntoView();
+}
+function addMapping() {
+    clearReview();
+    const line = element('p');
+    const source = select('KiCad property', fields, 'Choose property');
+    const target = select('InvenTree parameter', data.templates, 'Choose parameter');
+    const remove = element('button', 'Remove');
+    remove.className = 'secondary';
+    const pair = {source, target};
+    mappings.push(pair);
+    remove.onclick = () => {
+        line.remove();
+        mappings = mappings.filter(item => item !== pair);
+        clearReview();
+    };
+    line.append(source, ' → ', target, ' ', remove);
+    byId('mappings').append(line);
+}
+function refresh() {
+    const filter = byId('search').value.toLowerCase();
+    for (const choice of choices) {
+        const {symbol, tr} = choice;
+        const maker = symbol.fields[manufacturer.value] || '';
+        const number = symbol.fields[mpn.value] || '';
+        tr.cells[2].textContent = maker;
+        tr.cells[3].textContent = number;
+        tr.hidden = ![symbol.name, maker, number].some(value => value.toLowerCase().includes(filter));
+    }
+    const selected = choices.filter(item => item.check.checked).length;
+    byId('count').textContent = selected + ' selected of ' + choices.length;
+    byId('preview').disabled = !selected || selected > 100;
+}
+function showLibrary() {
+    fields = [...new Set(data.symbols.flatMap(s => Object.keys(s.fields)))].sort().map(key => [key,key]);
+    byId('identity').replaceChildren();
+    manufacturer = control('Manufacturer', fields, 'Choose field', ['Manufacturer','Manufacturer Name','Mfr']);
+    mpn = control('Manufacturer part number', fields, 'Choose field', ['MPN','Manufacturer Part Number']);
+    description = control('Description', fields, 'Keep existing', ['Description']);
+    category = control('Default category', data.categories, 'Choose category');
+    byId('search').value = '';
+    byId('mappings').replaceChildren();
+    mappings = [];
+    byId('symbols').replaceChildren();
+    choices = data.symbols.map(symbol => {
+        const tr = element('tr');
+        const check = element('input');
+        check.type = 'checkbox';
+        check.setAttribute('aria-label', symbol.name);
+        check.disabled = Boolean(symbol.error);
+        const override = select('Category for ' + symbol.name, data.categories, 'Use default');
+        tr.insertCell().append(check);
+        tr.insertCell().textContent = symbol.name;
+        tr.insertCell();
+        tr.insertCell();
+        if (symbol.error) {
+            tr.className = 'error';
+            tr.insertCell().textContent = symbol.error;
+        } else tr.insertCell().append(override);
+        byId('symbols').append(tr);
+        return {symbol, check, override, tr};
+    });
+    byId('options').hidden = byId('selection').hidden = false;
+    refresh();
+}
+function selectedRows() {
+    const targets = mappings.map(pair => pair.target.value);
+    if (new Set(targets).size !== targets.length || mappings.some(pair => !pair.source.value || !pair.target.value))
+        throw Error('Complete each mapping and choose each target parameter only once.');
+    return choices.filter(item => item.check.checked).map(({symbol, override}) => {
+        const parameters = {};
+        for (const pair of mappings) {
+            const value = symbol.fields[pair.source.value];
+            if (value?.trim()) parameters[pair.target.value] = value;
+        }
+        return {
+            name: symbol.name, manufacturer: symbol.fields[manufacturer.value],
+            mpn: symbol.fields[mpn.value], description: symbol.fields[description.value] || '',
+            category: Number(override.value || category.value) || null, parameters
+        };
+    });
+}
+function showResults(results, applied) {
+    const panel = byId('review');
+    panel.replaceChildren(element('h2', applied ? 'Import results' : 'Review selected changes'));
+    const tokens = [];
+    for (const row of results) {
+        const title = element('p');
+        title.append(element('strong', row.action || 'Needs review'),
+            ' · ' + [row.name, row.manufacturer, row.mpn].filter(Boolean).join(' · '));
+        if (row.target) title.append(' · Part #' + row.target);
+        panel.append(title);
+        if (row.error) {
+            const error = element('p', row.error);
+            error.className = 'error';
+            panel.append(error);
+        }
+        if (row.fields) {
+            const table = element('table');
+            const header = table.insertRow();
+            for (const label of ['Field','Current','Proposed']) header.append(element('th', label));
+            for (const field of row.fields) {
+                const tr = table.insertRow();
+                tr.insertCell().textContent = field.field;
+                tr.insertCell().textContent = field.current ?? '—';
+                tr.insertCell().textContent = field.proposed;
+                if (field.current !== field.proposed) tr.cells[2].style.fontWeight = 'bold';
+            }
+            panel.append(table);
+        }
+        if (row.token) tokens.push(row.token);
+    }
+    if (tokens.length) {
+        const apply = element('button', 'Apply ' + tokens.length + ' reviewed changes');
+        apply.onclick = async () => {
+            clearReview();
+            try { showResults((await request('apply', tokens)).results, true); }
+            catch { report(Error('Apply result unavailable. Preview again to check saved values.')); }
+        };
+        panel.append(apply, ' ');
+    }
+    const close = element('button', applied ? 'Close' : 'Cancel');
+    close.className = 'secondary';
+    close.onclick = clearReview;
+    panel.append(close);
+    panel.hidden = false;
+    panel.scrollIntoView();
+}
+byId('upload').onchange = () => {
+    clearReview();
+    byId('selection').hidden = byId('options').hidden = true;
+};
+byId('upload').onsubmit = async event => {
+    event.preventDefault();
+    clearReview();
+    try { data = await request('scan'); showLibrary(); } catch (error) { report(error); }
+};
+byId('options').onchange = byId('selection').onchange = () => { clearReview(); refresh(); };
+byId('search').oninput = refresh;
+byId('add').onclick = addMapping;
+byId('preview').onclick = async () => {
+    clearReview();
+    try { showResults((await request('preview', selectedRows())).results, false); }
+    catch (error) { report(error); }
+};
+</script></body></html>

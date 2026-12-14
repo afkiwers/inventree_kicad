@@ -7,6 +7,42 @@ A KiCad Conform API endpoint plugin, designed for integration with [InvenTree](h
 
 As of the current stage of development, KiCad exclusively offers read-only access to parts through the HTTP lib interface.
 
+## Import a native KiCad symbol library
+
+Sign in to InvenTree and open `/plugin/kicad-library-plugin/import/` on your server.
+Administrators can also follow **Import a KiCad symbol library** in the plugin settings.
+Enable App and URL integration first. The operator needs view access to parts, categories
+and companies, plus the permissions to add or change the affected parts, manufacturer
+parts and parameters. Set up manufacturers, categories and parameter templates in InvenTree
+before importing.
+
+1. **Scan library** reads a UTF-8 `.kicad_sym` file up to 16 MiB. Inherited properties
+   appear on derived symbols. Nested units belong to their parent. Check any errors
+   beside unreadable entries. Scanning leaves the library and inventory untouched.
+2. Choose the manufacturer and MPN properties. Select a default category and override
+   it on individual rows as needed. Use **Add mapping** for each property to import,
+   such as Voltage or Footprint. Choose up to 100 symbols per preview. Filtering keeps
+   previously checked symbols selected.
+3. **Preview selection** shows current and proposed values. Match by exact existing
+   manufacturer name and full MPN, including packaging suffixes. A new part uses the
+   symbol name and receives a manufacturer part link. Existing part names are preserved.
+   Unmapped and blank properties leave current values in place. Resolve ambiguous
+   matches or duplicate rows separately.
+4. **Apply** saves only the reviewed creates and updates. **Cancel** discards the
+   preview. Each part is saved independently. After a failure, interruption or stale
+   record warning, preview again to check which changes remain. Reviews expire after
+   30 minutes and are specific to the signed-in user.
+
+Try [the sample library](tests/library.kicad_sym) with an existing manufacturer named
+`Example Components`. Select the two derived capacitors and map Voltage to a text
+parameter. The sample includes a missing base to demonstrate error reporting.
+Repeated previews show unchanged values once applied. The importer makes no supplier
+queries. KiCad chooser visibility still follows the plugin's category configuration.
+
+![Selecting two derived symbols](images/library-selection.png)
+
+![Reviewing a voltage correction and a new capacitor](images/library-preview.png)
+
 ## Compatibility Matrix
 
 > [!IMPORTANT]

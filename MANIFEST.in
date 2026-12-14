@@ -1,1 +1,3 @@
 recursive-include inventree_kicad/static *
+recursive-include inventree_kicad/templates *.html
+include tests/library.kicad_sym

@@ -48,6 +48,7 @@ export function renderPluginSettings(target, data) {
 
     target.innerHTML = `
     <div style="display: flex; flex-direction: column; gap: 24px;">
+        <a href="/plugin/kicad-library-plugin/import/">Import a KiCad symbol library</a>
         <div data-role="supplier-section"></div>
         <div data-role="stock-section"></div>
         <div data-role="field-mapping-section"></div>

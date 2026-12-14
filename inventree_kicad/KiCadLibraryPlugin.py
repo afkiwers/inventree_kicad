@@ -236,6 +236,7 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
         """Returns the URLs defined by this plugin."""
 
         from . import viewsets
+        from .library_import import LibraryImport
 
         api_category_router = routers.DefaultRouter()
         api_category_router.register(
@@ -265,6 +266,7 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
         ]
 
         return [
+            re_path(r"^import/$", LibraryImport.as_view(), name="kicad-import"),
             re_path(
                 r"v1/",
                 include([
