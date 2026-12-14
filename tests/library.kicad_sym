@@ -3,7 +3,7 @@
     (property "Reference" "C")
     (property "Manufacturer" "Example Components")
     (property "Voltage" "16 V")
-    (property "Footprint" "Capacitor_SMD:C_0603_1608Metric")
+    (property "Footprint" "Example:SmallCap")
     (symbol "Capacitor base_1_1" (rectangle (start -1 1) (end 1 -1))))
   (symbol "C-100n"
     (extends "Capacitor base")

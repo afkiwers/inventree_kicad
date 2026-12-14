@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from users.permissions import check_user_permission
 
+from .profiles import profile_action
 from .symbols import scan
 
 logger = logging.getLogger(__name__)
@@ -134,11 +135,13 @@ def inspect_row(user, row, *, lock=False):
                 .first()
             )
         previous = parameter.data if parameter else None
-        versions.append([
-            template.pk,
-            parameter.pk if parameter else None,
-            str(parameter.updated) if parameter else None,
-        ])
+        versions.append(
+            [
+                template.pk,
+                parameter.pk if parameter else None,
+                str(parameter.updated) if parameter else None,
+            ]
+        )
         field(str(template), previous, value)
         if previous != value:
             if not Part.check_related_permission(
@@ -264,19 +267,35 @@ def review_batch(user, items, applying):
     return results
 
 
+VIEW_MODELS = (
+    Part,
+    PartCategory,
+    Company,
+    ManufacturerPart,
+    Parameter,
+    ParameterTemplate,
+)
+
+
+def can_import(user):
+    """Show the entry point to users who can create or edit catalogue parts."""
+    return all(
+        check_user_permission(user, model, "view") for model in VIEW_MODELS
+    ) and (
+        check_user_permission(user, Part, "change")
+        or (
+            check_user_permission(user, Part, "add")
+            and check_user_permission(user, ManufacturerPart, "add")
+        )
+    )
+
+
 class LibraryImport(APIView):
     permission_classes = [IsAuthenticated]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        for model in (
-            Part,
-            PartCategory,
-            Company,
-            ManufacturerPart,
-            Parameter,
-            ParameterTemplate,
-        ):
+        for model in VIEW_MODELS:
             require(request.user, model, "view")
 
     def get(self, request):
@@ -287,6 +306,16 @@ class LibraryImport(APIView):
             if not isinstance(request.data, dict):
                 raise TypeError("Expected an import request")
             action = request.data.get("action")
+            if isinstance(action, str) and (
+                action == "profiles" or action.startswith("profile-")
+            ):
+                if not can_import(request.user):
+                    raise PermissionDenied
+                return Response(
+                    profile_action(
+                        request.user, action, request.data.get("rows"), templates()
+                    )
+                )
             if action == "scan":
                 upload = request.FILES.get("library")
                 if not upload or not upload.name.lower().endswith(".kicad_sym"):
@@ -295,11 +324,15 @@ class LibraryImport(APIView):
                     raise ValueError("Library exceeds 16 MiB")
                 rows = scan(upload.read().decode("utf-8"))
                 categories = PartCategory.objects.filter(structural=False)
-                return Response({
-                    "symbols": rows,
-                    "categories": [[c.pk, c.pathstring] for c in categories],
-                    "templates": [[t.pk, str(t)] for t in templates().order_by("name")],
-                })
+                return Response(
+                    {
+                        "symbols": rows,
+                        "categories": [[c.pk, c.pathstring] for c in categories],
+                        "templates": [
+                            [t.pk, str(t), t.name] for t in templates().order_by("name")
+                        ],
+                    }
+                )
             items = request.data.get("rows")
             if (
                 action not in ("preview", "apply")
@@ -307,8 +340,8 @@ class LibraryImport(APIView):
                 or not 1 <= len(items) <= MAX_ROWS
             ):
                 raise ValueError(f"Select between 1 and {MAX_ROWS} symbols")
-            return Response({
-                "results": review_batch(request.user, items, action == "apply")
-            })
+            return Response(
+                {"results": review_batch(request.user, items, action == "apply")}
+            )
         except (ValueError, TypeError) as exc:
             return Response({"detail": str(exc)}, status=400)

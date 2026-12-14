@@ -1,6 +1,7 @@
 """Run with the InvenTree Django test runner and the KiCad plugin enabled."""
 
 import unittest
+from types import SimpleNamespace
 
 try:
     from django.apps import apps
@@ -16,9 +17,8 @@ from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.test import TestCase
-from part.models import Part, PartCategory
-
 from inventree_kicad.library_import import review_batch
+from part.models import Part, PartCategory
 
 
 class LibraryImportTests(TestCase):
@@ -27,11 +27,11 @@ class LibraryImportTests(TestCase):
         self.reader = User.objects.create(username="library-reader")
         self.category = PartCategory.objects.create(name="Example capacitors")
         self.maker = Company.objects.create(
-            name="Example Components", is_manufacturer=True
+            name="Library test manufacturer", is_manufacturer=True
         )
         self.template = ParameterTemplate.objects.create(name="Rated voltage example")
         self.row = {
-            "name": "C-100n",
+            "name": "Library test capacitor",
             "manufacturer": self.maker.name,
             "mpn": "C100N-25V/R",
             "category": self.category.pk,
@@ -43,6 +43,27 @@ class LibraryImportTests(TestCase):
 
     def apply(self, *tokens):
         return review_batch(self.user, tokens, True)
+
+    def test_import_action_visibility(self):
+        from inventree_kicad.KiCadLibraryPlugin import KiCadLibraryPlugin
+
+        plugin = KiCadLibraryPlugin()
+        context = {"target_model": "partcategory", "target_id": self.category.pk}
+        editor = SimpleNamespace(user=self.user)
+        reader = SimpleNamespace(user=self.reader)
+        self.assertEqual(plugin.get_ui_primary_actions(reader, context), [])
+        self.assertEqual(
+            plugin.get_ui_primary_actions(editor, {"target_model": "part"}), []
+        )
+        (action,) = plugin.get_ui_primary_actions(editor, context)
+        self.assertEqual(action["context"]["category"], self.category.pk)
+        self.assertEqual(
+            action["context"]["url"], "/plugin/kicad-library-plugin/import/"
+        )
+        (index,) = plugin.get_ui_primary_actions(
+            editor, {"target_model": "partcategory"}
+        )
+        self.assertIsNone(index["context"]["category"])
 
     def test_review_create_update_and_repeat(self):
         token = self.preview(self.row)[0]["token"]
@@ -112,3 +133,131 @@ class LibraryImportTests(TestCase):
         result = self.preview(self.row)[0]
         self.assertIn("error", result)
         self.assertNotIn("token", result)
+
+    def test_profile_permissions_defaults_and_conflicts(self):
+        from inventree_kicad.library_import import templates
+        from inventree_kicad.profiles import profile_action
+
+        def run(action, payload, actor=None):
+            return profile_action(
+                actor or self.user, "profile-" + action, payload, templates()
+            )
+
+        config = {
+            "manufacturer": "Maker",
+            "mpn": "Number",
+            "description": "",
+            "category": self.category.pathstring,
+            "mappings": [["Voltage", self.template.name]],
+        }
+        payload = {"name": "Capacitors", "configuration": config}
+        with self.assertRaises(PermissionDenied):
+            run("create", payload, self.reader)
+        created = run("create", payload)
+        with self.assertRaises(ValueError):
+            run("create", {**payload, "name": "capacitors"})
+        ref = {"id": created["selected"], "revision": 1}
+        for action in ("rename", "save", "delete"):
+            with self.assertRaises(PermissionDenied):
+                run(action, ref, self.reader)
+        self.assertEqual(run("default", ref, self.reader)["default"], ref["id"])
+        changed = run("rename", {**ref, "name": "New name"})
+        self.assertIsNone(changed["default"])
+        with self.assertRaises(ValueError):
+            run("save", {**ref, **payload})
+        with self.assertRaises(ValueError):
+            run("delete", ref)
+        run("delete", {**ref, "revision": 2})
+        self.assertIsNone(
+            profile_action(self.reader, "profiles", None, templates())["default"]
+        )
+
+    def test_sets(self):
+        from inventree_kicad.library_import import templates
+        from inventree_kicad.profiles import ImportProfile, profile_action
+
+        def run(action, payload, user=None):
+            return profile_action(
+                user or self.user, "profile-set-" + action, payload, templates()
+            )
+
+        cfg = {
+            "manufacturer": "M",
+            "mpn": "N",
+            "description": "",
+            "mappings": [],
+            "category": "",
+            "rules": {
+                "enabled": True,
+                "priority": 50,
+                "mode": "ANY",
+                "conditions": [["Reference", "Equals", "R"]],
+            },
+        }
+        item = {"name": "R", "configuration": cfg}
+        bundle = {"name": "Board", "profiles": [item]}
+        with self.assertRaises(PermissionDenied):
+            run("import", bundle, self.reader)
+        response = run("import", bundle)
+        ref = {"id": response["selectedSet"], "revision": 1}
+        self.assertEqual(run("default", ref, self.reader)["defaultSet"], ref["id"])
+        self.assertIsNone(run("import", dict(bundle, name="Other"))["defaultSet"])
+        with self.assertRaises(ValueError):
+            run(
+                "import",
+                {
+                    "name": "Bad",
+                    "profiles": [
+                        dict(item, name="Temp"),
+                        dict(item, configuration=dict(cfg, mpn="Other")),
+                    ],
+                },
+            )
+        self.assertFalse(ImportProfile.objects.filter(name="Temp").exists())
+        with self.assertRaises(ValueError):
+            run(
+                "import",
+                {
+                    "name": "Bad",
+                    "profiles": [dict(item, configuration=dict(cfg, rules={}))],
+                },
+            )
+        run("save", dict(ref, name="Board2", profiles=response["sets"][0]["profiles"]))
+        with self.assertRaises(ValueError):
+            run("delete", ref)
+        run("delete", dict(ref, revision=2))
+        self.assertTrue(ImportProfile.objects.filter(name="R").exists())
+
+    def test_invalid_profile_targets(self):
+        from inventree_kicad.library_import import templates
+        from inventree_kicad.profiles import validate_configuration
+
+        config = {
+            "manufacturer": "Maker",
+            "mpn": "MPN",
+            "description": "",
+            "category": "",
+            "mappings": [],
+        }
+        for change in (
+            {"manufacturer": "MPN"},
+            {"category": "Unknown category"},
+            {"mappings": [["Voltage", "Deleted template"]]},
+            {"mappings": [["A", self.template.name], ["B", self.template.name]]},
+            {"mappings": [["incomplete"]]},
+            {"extra": "unknown"},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_configuration({**config, **change}, templates())
+
+    def test_profile_permission_in_login_response(self):
+        from django.contrib.auth.models import Permission
+        from inventree_kicad.profiles import MANAGE
+        from users.serializers import get_user_permissions
+
+        app, codename = MANAGE.split(".")
+        permission = Permission.objects.get(
+            content_type__app_label=app, codename=codename
+        )
+        self.reader.user_permissions.add(permission)
+        self.assertIn("manage", get_user_permissions(self.reader)["importprofile"])

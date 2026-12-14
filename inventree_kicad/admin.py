@@ -22,5 +22,8 @@ class SelectedCategoryAdmin(admin.ModelAdmin):
     ]
 
 
-admin.site.register(FootprintParameterMapping)
-admin.site.register(SelectedCategory, SelectedCategoryAdmin)
+# InvenTree can reload plugin admin modules during migrations.
+if not admin.site.is_registered(FootprintParameterMapping):
+    admin.site.register(FootprintParameterMapping)
+if not admin.site.is_registered(SelectedCategory):
+    admin.site.register(SelectedCategory, SelectedCategoryAdmin)

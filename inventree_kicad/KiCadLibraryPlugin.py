@@ -10,13 +10,13 @@ corresponding parts within the Kicad environment.
 from django.urls import include, re_path
 from django.utils.translation import gettext_lazy as _
 from plugin import InvenTreePlugin
-from plugin.mixins import AppMixin, SettingsMixin, UrlsMixin
+from plugin.mixins import AppMixin, SettingsMixin, UrlsMixin, UserInterfaceMixin
 from rest_framework import routers
 
 from .version import KICAD_PLUGIN_VERSION
 
 
-class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
+class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, UserInterfaceMixin, InvenTreePlugin):
     """Plugin for KiCad Library Endpoint.
 
     Provides a set of API endpoints which conform to the KiCad REST API specification.
@@ -231,6 +231,29 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
             "stock_format_setting_url": f"/api/plugins/{self.slug}/settings/KICAD_ENABLE_STOCK_COUNT_FORMAT/",
             "stock_format_preview_url": f"/{self.base_url}api/stock-format-preview/",
         }
+
+    def get_ui_primary_actions(self, request, context, **kwargs):
+        """Offer import on the Parts index and individual part categories."""
+        if not context or context.get("target_model") != "partcategory":
+            return []
+
+        from .library_import import can_import
+
+        if not can_import(request.user):
+            return []
+
+        return [
+            {
+                "key": "kicad-import",
+                "title": _("Import KiCad Library"),
+                "icon": "ti:file-import",
+                "source": self.plugin_static_file("library_import.js:getFeature"),
+                "context": {
+                    "url": f"/{self.base_url}import/",
+                    "category": context.get("target_id"),
+                },
+            }
+        ]
 
     def setup_urls(self):
         """Returns the URLs defined by this plugin."""

@@ -1,0 +1,52 @@
+const operators = {
+    'Equals': (a,b) => a === b,
+    'Does not equal': (a,b) => a !== b,
+    'Starts with': (a,b) => a.startsWith(b),
+    'Does not start with': (a,b) => !a.startsWith(b),
+    'Ends with': (a,b) => a.endsWith(b),
+    'Contains': (a,b) => a.includes(b),
+    'Does not contain': (a,b) => !a.includes(b),
+    'Property exists': () => true,
+    'Property has a value': a => !!a.trim()
+};
+
+function evaluateRules(symbol, profiles) {
+    if (symbol.error) return {status:'Excluded', explanation:symbol.error};
+    const hits = [];
+    const notes = [];
+    for (const profile of profiles) {
+        const rules = profile.configuration.rules;
+        if (!rules?.enabled) continue;
+        const tests = rules.conditions.map(([field, op, expected]) => {
+            const actual = field === 'Symbol name' ? symbol.name :
+                Object.hasOwn(symbol.fields, field) ? symbol.fields[field] : undefined;
+            return actual !== undefined && operators[op](actual.toLowerCase(), expected.toLowerCase());
+        });
+        const pass = rules.mode === 'ALL' ? tests.every(Boolean) : tests.some(Boolean);
+        if (pass) hits.push(profile);
+        notes.push(profile.name + ' (' + rules.priority + ', ' + rules.mode + ') ' +
+            rules.conditions.map((parts,i) => (tests[i] ? '✓ ' : '× ') + parts.join(' ')).join(', '));
+    }
+    const highest = Math.max(...hits.map(p => p.configuration.rules.priority));
+    const winners = hits.filter(p => p.configuration.rules.priority === highest);
+    return {status: !winners.length ? 'Unmatched' : winners.length > 1 ? 'Conflict' : 'Matched',
+        profile: winners.length === 1 ? winners[0] : null,
+        explanation: (winners.length ? 'Highest priority: ' + winners.map(p=>p.name).join(', ') : 'No matching rules') +
+            '\n' + notes.join('\n')};
+}
+
+function mappedRow(symbol, config, override, data) {
+    const parameters = {};
+    const paths = data.categories.filter(pair => pair[1] === config.category);
+    const category = Number(override || (paths.length === 1 && paths[0][0]));
+    if (!category) throw Error('Choose a category');
+    const value = key => key && Object.hasOwn(symbol.fields,key) ? symbol.fields[key] : '';
+    const manufacturer = value(config.manufacturer), mpn = value(config.mpn);
+    if (![manufacturer,mpn].every(v => v && v.trim() === v)) throw Error('Check manufacturer and MPN');
+    for (const [source, target] of config.mappings) {
+        const templates = data.templates.filter(item => item[2] === target);
+        if (templates.length !== 1) throw Error('Check parameter ' + target);
+        if (value(source).trim()) parameters[templates[0][0]] = value(source);
+    }
+    return {name:symbol.name, manufacturer, mpn, description:value(config.description), category, parameters};
+}

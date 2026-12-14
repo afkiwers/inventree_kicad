@@ -14,7 +14,7 @@ class SymbolTests(unittest.TestCase):
         self.assertEqual(rows[1]["fields"]["Voltage"], "25 V")
         self.assertEqual(rows[2]["fields"]["Voltage"], "16 V")
         self.assertEqual(
-            rows[1]["fields"]["Footprint"], "Capacitor_SMD:C_0603_1608Metric"
+            rows[1]["fields"]["Footprint"], "Example:SmallCap"
         )
         self.assertTrue(rows[3]["error"])
 
@@ -35,6 +35,34 @@ class SymbolTests(unittest.TestCase):
           (symbol "ok" (property "Value" "0")))""")
         self.assertTrue(all(row["error"] for row in rows[:-1]))
         self.assertFalse(rows[-1]["error"])
+
+    def test_bom_exclusion(self):
+        rows = scan(
+            '(kicad_symbol_lib (symbol "A" (in_bom no) (property "MPN" "123"))'
+            ' (symbol "B" (extends "A")) (symbol "C" (extends "B") (in_bom yes)))'
+        )
+        self.assertEqual([r["outside_bom"] for r in rows], [True, True, False])
+        self.assertFalse(any(r["error"] for r in rows))
+
+    def test_net_ties(self):
+        rows = scan(
+            '(kicad_symbol_lib (symbol "link" (property "Footprint" "NetTie:NetTie-2_SMD"))'
+            ' (symbol "NetTie_2" (property "Reference" "NT"))'
+            ' (symbol "NTC" (in_bom no) (property "Reference" "NT")))'
+        )
+        self.assertEqual([bool(r["error"]) for r in rows], [True, True, False])
+
+    def test_programming_pads_and_real_parts(self):
+        rows = scan(
+            '(kicad_symbol_lib (symbol "Pads" (property "Footprint" '
+            '"Example:Tag-Connect_TC9999-IDC-FP_Example"))'
+            ' (symbol "Pads NL" (in_bom no) (property "Footprint" '
+            '"Example:Tag-Connect_TC9999-IDC-NL_Example"))'
+            ' (symbol "Tag-Connect cable" (property "MPN" "EXAMPLE-CABLE"))'
+            ' (symbol "Cap" (in_bom no) (property "Reference" "C")))'
+        )
+        self.assertEqual([bool(r["error"]) for r in rows], [True, True, False, False])
+        self.assertTrue(rows[-1]["outside_bom"])
 
     def test_invalid_library(self):
         for text in [

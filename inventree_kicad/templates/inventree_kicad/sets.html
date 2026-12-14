@@ -1,0 +1,73 @@
+let sets = [], defaultSet;
+const currentSet = () => sets.find(g=>String(g.id)===byId('set').value);
+function activeProfiles() {
+    const group = currentSet();
+    return group ? profiles.filter(p=>group.profiles.includes(p.id)) : profiles;
+}
+function renderSets(response,selected) {
+    sets=response.sets;
+    defaultSet=response.defaultSet;
+    byId('setAdmin').hidden=!response.manage;
+    const input=byId('set');
+    input.replaceChildren(new Option('All shared profiles',''),...sets.map(g=>new Option(g.name,g.id)));
+    input.value=selected || '';
+    if (!input.value) input.value='';
+    renderMembers();
+}
+function renderMembers() {
+    const group=currentSet();
+    for (const id of ['setSave','setDelete','setDefault','setExport']) byId(id).disabled=!group;
+    byId('setDefault').textContent=group && group.id===defaultSet?'Clear default set':'Make set my default';
+    byId('members').replaceChildren(...profiles.map(p=>{
+        const label=element('label');
+        const box=element('input');
+        box.type='checkbox';
+        box.value=p.id;
+        box.checked=!!group?.profiles.includes(p.id);
+        label.append(box,p.name);
+        return label;
+    }));
+}
+byId('set').onchange=()=>{renderMembers();testing=false;classify();};
+async function editSet(action) {
+    const group=currentSet();
+    const payload={id:group?.id,revision:group?.revision};
+    if (action==='default' && group.id===defaultSet) payload.id=null;
+    if (action==='delete' && !confirm('Delete this shared set for everyone?')) return;
+    if (action==='import') {
+        const file=byId('setFile').files[0];
+        if (!file || file.size>2097152) throw Error('Choose a set file up to 2 MiB.');
+        const bundle=JSON.parse(await file.text());
+        if (bundle?.format!=='kicad-profile-set' || bundle.version!==1) throw Error('Unsupported profile set');
+        payload.profiles=bundle.profiles;
+        payload.name=prompt('Import as a new shared set',bundle.name);
+        if (!payload.name) return;
+    }
+    if (['create','save'].includes(action)) {
+        payload.profiles=Array.from(byId('members').querySelectorAll(':checked'),b=>Number(b.value));
+        payload.name=prompt('Shared set name',action==='save'?group.name:'');
+        if (!payload.name || action==='save' && !confirm('Replace shared set membership and name?')) return;
+    }
+    const response=await request('profile-set-'+action,payload);
+    listProfiles(response,profileSelect.value);
+    renderSets(response,action==='default'?group.id:response.selectedSet);
+    chooseProfile();
+    statusLine.textContent='Profile sets updated.';
+}
+for (const action of ['Create','Save','Delete','Default']) {
+    byId('set'+action).onclick=()=>editSet(action.toLowerCase()).catch(report);
+}
+byId('setFile').onchange=async event=>{
+    try {await editSet('import');} catch(error){report(error);}
+    finally {event.target.value='';}
+};
+byId('setExport').onclick=()=>{
+    const name=currentSet().name;
+    const bundle={format:'kicad-profile-set',version:1,name,
+        profiles:activeProfiles().map(({name,configuration})=>({name,configuration}))};
+    const link=element('a');
+    link.download=name+'.json';
+    link.href=URL.createObjectURL(new Blob([JSON.stringify(bundle)],{type:'application/json'}));
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};

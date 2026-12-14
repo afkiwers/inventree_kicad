@@ -4,9 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Import KiCad symbols · InvenTree</title>
+<script>
+(() => {
+    const system = matchMedia('(prefers-color-scheme: dark)');
+    function syncTheme() {
+        let mode;
+        try { mode = localStorage.getItem('scheme'); } catch { /* System fallback */ }
+        document.documentElement.style.colorScheme = ['dark','light'].includes(mode)
+            ? mode : system.matches ? 'dark' : 'light';
+    }
+    syncTheme();
+    system.addEventListener('change', syncTheme);
+    window.addEventListener('storage', syncTheme);
+    window.addEventListener('pageshow', syncTheme);
+})();
+</script>
 <style>
 body { margin:0; background:#f4f6f9; color:#203249; font:15px/1.5 system-ui,sans-serif }
-main { margin:auto; max-width:1100px; padding:32px 4% }
+main { margin:auto }
 h1 { margin:12px 0; font-size:28px }
 h2 { font-size:19px; margin:0 0 14px }
 section { background:white; padding:22px; border:1px solid #dce3eb; border-radius:8px; margin:16px 0; overflow:auto }
@@ -23,12 +38,94 @@ td,th { padding:9px; text-align:left; border-bottom:1px solid #dce3eb; overflow-
 th { font-size:13px; background:#edf3f7 }
 .error { color:#a12d21 }
 strong { color:#116448 }
+
+
+#symbols details { white-space:pre-line; min-width:140px }
+summary { cursor:pointer; color:#18547b }
 a { color:#18547b }
+
+main { max-width:1800px; padding:clamp(12px,2vw,36px) }
+section { padding:clamp(12px,1.4vw,24px) }
+.toolbar,#upload,#conditions p,#mappings p { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+#filters:not([hidden]) { display:contents }
+#count { margin-left:auto; font-variant-numeric:tabular-nums }
+#search { flex:1 1 210px; max-width:340px }
+#summary button { margin:0 4px 8px 0 }
+#summary p { margin:6px 0 20px }
+.table-scroll {
+    overflow:auto;
+    max-height:60vh;
+    max-height:60dvh;
+    margin-top:14px;
+    scroll-padding-top:48px;
+}
+.table-scroll thead th { position:sticky; top:0; z-index:1 }
+.table-scroll:focus-visible { outline:2px solid #4295ce }
+.table-scroll table { margin:0; min-width:960px }
+th { white-space:nowrap; overflow-wrap:normal }
+.table-scroll :is(td,th):first-child { width:1%; text-align:center; padding-inline:14px }
+#symbols select { width:100%; min-width:155px; max-width:245px }
+#symbols td:nth-child(5),#symbols td:nth-child(6) { width:18% }
+#symbols tr:hover { background:light-dark(#f5f9fd,#303740) }
+.bom-note { font-size:13px; color:light-dark(#805000,#ffd180) }
+body { background:light-dark(#f4f6f9,#1a1b1e); color:light-dark(#203249,#e1e4ea) }
+section,select,input { background:light-dark(white,#25262b); color:inherit }
+section,td,th { border-color:light-dark(#dce3eb,#42444b) }
+select,input { border-color:light-dark(#aabacc,#63666f) }
+th { background:light-dark(#edf3f7,#32343a) }
+a,summary,button.secondary { color:light-dark(#18547b,#91cbff) }
+button.secondary { background:light-dark(#e6eef6,#273f55) }
+button:not(.secondary) { background:light-dark(#15649a,#176dae) }
+button:enabled:hover { filter:brightness(1.1) }
+.error { color:light-dark(#a12d21,#ff9898) }
+strong { color:light-dark(#116448,#73dfb0) }
 </style>
 </head>
 <body><main>
 <a href="/">InvenTree</a>
 <h1>Import KiCad symbols</h1>
+<section>
+<h2>Mapping profile</h2>
+<select id="profile" aria-label="Mapping profile"><option value="">Manual mapping</option></select>
+<button class="secondary" id="default" disabled>Make my default</button>
+<button class="secondary" id="export" disabled>Export JSON</button>
+<details id="manage" hidden>
+<summary>Manage shared profiles</summary>
+<p>Scan a library to save its current mappings. Saving changes affects everyone who selects this profile.</p>
+<button id="new" disabled>Save as new</button>
+<button id="save" disabled>Save changes</button>
+<button class="secondary" id="duplicate" disabled>Duplicate</button>
+<button class="secondary" id="rename" disabled>Rename</button>
+<button class="secondary" id="delete" disabled>Delete</button>
+<p><label>Import JSON <input id="profileFile" type="file" accept=".json"></label></p>
+</details>
+<details id="rulesPanel" hidden>
+<summary>Automatic matching rules</summary>
+<label><input type="checkbox" id="enabled"> Enable automatic matching</label>
+<label>Priority <input id="priority" type="number" min="0" max="9999" value="50"></label>
+<label>Match <select id="matchMode"><option>ALL</option><option>ANY</option></select> conditions</label>
+<p>Choose Symbol name or type an exact property name. Comparisons ignore case. Higher priority wins.</p>
+<datalist id="sources"></datalist>
+<div id="conditions"></div>
+<button id="condition">Add condition</button>
+<button id="testRules">Test rules against library</button>
+<button id="saveRules">Save rules for selected profile</button>
+</details>
+<p><label>Import mode <select id="mode"><option value="single">Manual or single profile</option><option value="auto">Automatic profile selection</option></select></label></p>
+<div id="automatic" hidden>
+<label>Profile set <select id="set"></select></label>
+<button id="setDefault">Make set my default</button>
+<button id="setExport" class="secondary">Export set JSON</button>
+<details id="setAdmin" hidden><summary>Manage shared sets</summary>
+<p>Check the profiles to include. Shared edits affect everyone. Deleting a set keeps its profiles.</p>
+<div class="grid" id="members"></div>
+<button id="setCreate">Save as new set</button>
+<button id="setSave">Rename or update set</button>
+<button id="setDelete" class="secondary">Delete set</button>
+<label>Import set JSON <input id="setFile" type="file" accept=".json"></label>
+</details></div>
+<p class="error" id="warning"></p>
+</section>
 <form id="upload">{% csrf_token %}
 <input aria-label="Symbol library" type="file" name="library" accept=".kicad_sym" required>
 <button>Scan library</button>
@@ -44,12 +141,21 @@ a { color:#18547b }
 </details>
 </section>
 <section id="selection" hidden>
-<h2>Select symbols</h2>
+<div id="summary"></div><h2>Select symbols</h2>
+<div class="toolbar">
 <input type="search" id="search" placeholder="Filter by symbol or MPN" aria-label="Filter symbols">
+<span id="filters" hidden>
+<select id="family" aria-label="Filter by profile"></select>
+<select id="state" aria-label="Filter by status"><option value="">All statuses</option>
+<option>Matched</option><option>Conflict</option><option>Unmatched</option><option>Excluded</option><option>Invalid</option><option>Duplicate</option><option>Override</option></select>
+<label><input type="checkbox" id="hideDone" checked> Hide completed rows</label>
+<button id="bulk">Select visible matches (up to 100)</button><button class="secondary" id="clear">Clear selection</button></span>
 <span id="count"></span>
-<table><thead><tr><th>Import</th><th>Symbol</th><th>Manufacturer</th><th>MPN</th><th>Category</th></tr></thead>
-<tbody id="symbols"></tbody></table>
-<button id="preview">Preview selection</button>
+<button id="preview" disabled>Preview selection</button>
+</div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable symbol table"><table><thead><tr><th>Import</th><th>Symbol</th><th>Manufacturer</th><th>MPN</th><th>Category</th><th id="profileColumn" hidden>Profile and status</th></tr></thead>
+<tbody id="symbols"></tbody></table></div>
+
 </section>
 <section id="review" hidden></section>
 </main>
@@ -120,15 +226,18 @@ function addMapping() {
     mappings.push(pair);
     remove.onclick = () => {
         line.remove();
+        updateWarning();
         mappings = mappings.filter(item => item !== pair);
         clearReview();
     };
     line.append(source, ' → ', target, ' ', remove);
     byId('mappings').append(line);
+    return pair;
 }
 function refresh() {
     const filter = byId('search').value.toLowerCase();
-    for (const choice of choices) {
+    if (automatic()) autoRefresh(filter);
+    else for (const choice of choices) {
         const {symbol, tr} = choice;
         const maker = symbol.fields[manufacturer.value] || '';
         const number = symbol.fields[mpn.value] || '';
@@ -137,10 +246,12 @@ function refresh() {
         tr.hidden = ![symbol.name, maker, number].some(value => value.toLowerCase().includes(filter));
     }
     const selected = choices.filter(item => item.check.checked).length;
-    byId('count').textContent = selected + ' selected of ' + choices.length;
+    byId('count').textContent = selected + ' selected of ' + choices.length +
+        (selected > 100 ? ' · Select at most 100 per preview' : '');
     byId('preview').disabled = !selected || selected > 100;
 }
 function showLibrary() {
+    document.querySelector('.table-scroll').scrollTo(0,0);
     fields = [...new Set(data.symbols.flatMap(s => Object.keys(s.fields)))].sort().map(key => [key,key]);
     byId('identity').replaceChildren();
     manufacturer = control('Manufacturer', fields, 'Choose field', ['Manufacturer','Manufacturer Name','Mfr']);
@@ -159,7 +270,13 @@ function showLibrary() {
         check.disabled = Boolean(symbol.error);
         const override = select('Category for ' + symbol.name, data.categories, 'Use default');
         tr.insertCell().append(check);
-        tr.insertCell().textContent = symbol.name;
+        const nameCell = tr.insertCell();
+        nameCell.textContent = symbol.name;
+        if (symbol.outside_bom && !symbol.error) {
+            const note = element('div','Outside KiCad BOM');
+            note.className = 'bom-note';
+            nameCell.append(note);
+        }
         tr.insertCell();
         tr.insertCell();
         if (symbol.error) {
@@ -167,15 +284,31 @@ function showLibrary() {
             tr.insertCell().textContent = symbol.error;
         } else tr.insertCell().append(override);
         byId('symbols').append(tr);
+        tr.insertCell();
         return {symbol, check, override, tr};
     });
     byId('options').hidden = byId('selection').hidden = false;
-    refresh();
+    byId('sources').replaceChildren(...['Symbol name',...fields.map(f=>f[0])].map(k=>new Option(k,k)));
+    chooseProfile();
 }
-function selectedRows() {
+function updateWarning() {
+    const missing = Array.from(byId('options').querySelectorAll('option[data-missing]:checked'));
+    byId('warning').textContent = missing.length
+        ? 'Resolve missing mappings before previewing: ' + missing.map(item => item.textContent).join(', ')
+        : '';
+}
+function validateMappings() {
+    if (byId('options').querySelector('option[data-missing]:checked'))
+        throw Error('Replace or remove missing mappings before continuing.');
+    if (!manufacturer.value || !mpn.value) throw Error('Choose manufacturer and MPN properties.');
     const targets = mappings.map(pair => pair.target.value);
     if (new Set(targets).size !== targets.length || mappings.some(pair => !pair.source.value || !pair.target.value))
         throw Error('Complete each mapping and choose each target parameter only once.');
+}
+function selectedRows() {
+    if (testing) throw Error("End rule test before import");
+    if (automatic()) return choices.filter(c=>c.check.checked).map(c=>c.row);
+    validateMappings();
     return choices.filter(item => item.check.checked).map(({symbol, override}) => {
         const parameters = {};
         for (const pair of mappings) {
@@ -190,6 +323,7 @@ function selectedRows() {
     });
 }
 function showResults(results, applied) {
+    markReviewed(results.filter(r=>applied || r.action==='Unchanged'));
     const panel = byId('review');
     panel.replaceChildren(element('h2', applied ? 'Import results' : 'Review selected changes'));
     const tokens = [];
@@ -237,14 +371,17 @@ function showResults(results, applied) {
 }
 byId('upload').onchange = () => {
     clearReview();
+    data = null;
+    updateButtons();
     byId('selection').hidden = byId('options').hidden = true;
+    byId('testRules').disabled = true;
 };
 byId('upload').onsubmit = async event => {
     event.preventDefault();
     clearReview();
     try { data = await request('scan'); showLibrary(); } catch (error) { report(error); }
 };
-byId('options').onchange = byId('selection').onchange = () => { clearReview(); refresh(); };
+byId('options').onchange = byId('selection').onchange = () => { clearReview(); updateWarning(); refresh(); };
 byId('search').oninput = refresh;
 byId('add').onclick = addMapping;
 byId('preview').onclick = async () => {
@@ -252,4 +389,150 @@ byId('preview').onclick = async () => {
     try { showResults((await request('preview', selectedRows())).results, false); }
     catch (error) { report(error); }
 };
+let profiles = [];
+let preferred = null;
+const profileSelect = byId('profile');
+function currentProfile() {
+    return profiles.find(item => String(item.id) === profileSelect.value);
+}
+function updateButtons() {
+    const profile = currentProfile();
+    for (const id of ['rename','duplicate','delete','export','default']) {
+        byId(id).disabled = !profile;
+    }
+    byId('save').disabled = automatic() || !profile || !data;
+    byId('new').disabled = automatic() || !data;
+    byId('default').textContent = profile && profile.id === preferred ? 'Clear my default' : 'Make my default';
+}
+function listProfiles(response, selected) {
+    profiles = response.profiles;
+    renderSets(response,byId('set').value);
+    preferred = response.default;
+    profileSelect.replaceChildren(new Option('Manual mapping', ''));
+    for (const item of profiles) {
+        profileSelect.add(new Option(item.name + (item.id === preferred ? ' (my default)' : ''), item.id));
+    }
+    profileSelect.value = selected ?? '';
+    byId('rulesPanel').hidden = byId('manage').hidden = !response.manage;
+    updateButtons();
+}
+function chooseProfile() {
+    testing=false;
+    loadRules();
+    classify();
+    clearReview();
+    updateButtons();
+    byId('warning').textContent = '';
+    if (!data || automatic()) return;
+    const config = currentProfile()?.configuration;
+
+    function assign(input, value, label, unresolved = false) {
+        input.querySelectorAll('[data-missing]').forEach(option => option.remove());
+        if (unresolved || value && !Array.from(input.options).some(option => option.value === value)) {
+            const option = new Option('Missing: ' + value, '');
+
+            input.add(option);
+            input.selectedIndex = input.options.length - 1;
+            option.dataset.missing = label;
+        } else input.value = value;
+    }
+    const source = (names) => names.find(key => fields.some(pair => pair[0] === key)) || '';
+    assign(manufacturer, config?.manufacturer ?? source(['Manufacturer','Manufacturer Name','Mfr']), 'property');
+    assign(mpn, config?.mpn ?? source(['MPN','Manufacturer Part Number']), 'property');
+    assign(description, config?.description ?? source(['Description']), 'property');
+    const initial = new URLSearchParams(location.search).get('category');
+    const categoryId = data.categories.find(([id]) => String(id) === initial)?.[0];
+    const paths = data.categories.filter(pair => pair[1] === config?.category);
+    if (config?.category && paths.length !== 1) {
+        assign(category, config.category, 'category', true);
+    } else {
+        assign(category, String(paths[0]?.[0] ?? categoryId ?? ''), 'category');
+    }
+    byId('mappings').replaceChildren();
+    mappings = [];
+    for (const [property, parameter] of config?.mappings ?? []) {
+        const pair = addMapping();
+        assign(pair.source, property, 'property');
+        const template = data.templates.find(item => item[2] === parameter);
+        assign(pair.target, template ? String(template[0]) : parameter, 'parameter', !template);
+    }
+    updateWarning();
+    refresh();
+}
+function configuration() {
+    validateMappings();
+    return {
+        rules: readRules(), manufacturer: manufacturer.value, mpn: mpn.value, description: description.value,
+        category: category.value ? category.selectedOptions[0].textContent : '',
+        mappings: mappings.map(pair => [
+            pair.source.value, data.templates.find(item => String(item[0]) === pair.target.value)[2]
+        ])
+    };
+}
+async function manage(action) {
+    const profile = currentProfile();
+    const payload = {id: profile?.id, revision: profile?.revision};
+    let operation = action;
+    if (action === 'default' && profile.id === preferred) payload.id = null;
+    if (action === 'delete' && !confirm('Delete “' + profile.name + '” for everyone?')) return;
+    if (action === 'save') {
+        if (!confirm('Replace the shared mappings for “' + profile.name + '”?')) return;
+        payload.name = profile.name;
+        payload.configuration = configuration();
+    }
+    if (['new', 'duplicate', 'rename', 'import'].includes(action)) {
+        let suggested = '';
+        if (action === 'new') payload.configuration = configuration();
+        if (action === 'duplicate') {
+            payload.configuration = profile.configuration;
+            suggested = profile.name + ' copy';
+        }
+        if (action === 'rename') suggested = profile.name;
+        if (action === 'import') {
+            const file = byId('profileFile').files[0];
+            if (!file || file.size > 262144) throw Error('Choose a profile JSON file up to 256 KiB.');
+            const parsed = JSON.parse(await file.text());
+            if (parsed?.version !== 1 || typeof parsed.name !== 'string') throw Error('Unsupported profile file.');
+            payload.configuration = parsed.configuration;
+            suggested = parsed.name;
+        }
+        payload.name = prompt('Shared profile name', suggested);
+        if (payload.name === null) return;
+        if (action !== 'rename') operation = 'create';
+    }
+    const response = await request('profile-' + operation, payload);
+    listProfiles(response, action === 'default' ? profile.id : response.selected);
+    if (automatic() || action !== 'default' && action !== 'rename') chooseProfile();
+    statusLine.textContent = action === 'default' ? 'Personal preference saved.' :
+        action === 'delete' ? 'Shared profile deleted.' : 'Shared profile saved.';
+}
+profileSelect.onchange = chooseProfile;
+for (const action of ['new','save','rename','duplicate','delete','default']) {
+    byId(action).onclick = () => manage(action).catch(report);
+}
+byId('profileFile').onchange = async event => {
+    try { await manage('import'); } catch (error) { report(error); }
+    finally { event.target.value = ''; }
+};
+byId('export').onclick = () => {
+    const {name, configuration} = currentProfile();
+    const file = new Blob([JSON.stringify({version: 1, name, configuration}, null, 2)], {type:'application/json'});
+    const link = element('a');
+    link.download = name + '.json';
+    link.href = URL.createObjectURL(file);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+{% include "inventree_kicad/matching.html" %}
+{% include "inventree_kicad/automatic.html" %}
+{% include "inventree_kicad/sets.html" %}
+request('profiles').then(response => {
+    listProfiles(response, response.default);
+    if (response.defaultSet) {
+        byId('mode').value='auto';
+        renderSets(response,response.defaultSet);
+    }
+    chooseProfile();
+}).catch(report);
+
 </script></body></html>

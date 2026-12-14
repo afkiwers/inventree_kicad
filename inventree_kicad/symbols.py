@@ -36,7 +36,11 @@ def _entries(text):
                 complete = True
             elif len(stack) == 1 and node[:1] == ["symbol"]:
                 yield node
-            elif len(stack) == 2 and node[:1] in (["extends"], ["property"]):
+            elif len(stack) == 2 and node[:1] in (
+                ["extends"],
+                ["property"],
+                ["in_bom"],
+            ):
                 stack[-1].append(node)
         elif len(stack) <= 3:
             if token.startswith('"'):
@@ -63,6 +67,13 @@ def scan(text):
         for item in node[2:]:
             if not isinstance(item, list) or len(item) < 2 or not item[1]:
                 row["error"] = "Malformed symbol field"
+            elif (
+                item[0] == "in_bom"
+                and len(item) == 2
+                and item[1] in ("yes", "no")
+                and "in_bom" not in row
+            ):
+                row["in_bom"] = item[1]
             elif item[0] == "extends" and len(item) == 2 and "base" not in row:
                 row["base"] = item[1]
             elif (
@@ -89,6 +100,10 @@ def scan(text):
         if not current or current["error"]:
             row["error"] = row["error"] or "Missing or invalid base symbol"
         if not row["error"]:
+            for name in chain:
+                if "in_bom" in records[name]:
+                    row["in_bom"] = records[name]["in_bom"]
+                    break
             fields = {}
             for name in reversed(chain):
                 fields.update(records[name]["fields"])
@@ -100,4 +115,20 @@ def scan(text):
                 row["error"] = "No properties found"
     if not rows:
         raise ValueError("No library symbols found")
+    # BOM membership is independent of catalogue eligibility.
+    for row in rows:
+        row["outside_bom"] = row.pop("in_bom", None) == "no"
+        footprint = row["fields"].get("Footprint", "").split(":")[-1]
+        if not row["error"] and (
+            re.match(r"^net[_ -]?tie(?:[-_ ]|$)", footprint, re.IGNORECASE)
+            or (
+                row["fields"].get("Reference") == "NT"
+                and re.match(r"^net[_ -]?tie(?:[-_ ]|$)", row["name"], re.IGNORECASE)
+            )
+        ):
+            row["error"] = "Net tie (PCB connection)"
+        elif not row["error"] and re.match(
+            r"^Tag-Connect_TC[0-9]{4}-IDC-(?:FP|NL)(?:_|$)", footprint, re.IGNORECASE
+        ):
+            row["error"] = "Tag-Connect programming pads (PCB footprint)"
     return rows

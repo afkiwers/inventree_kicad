@@ -9,12 +9,18 @@ As of the current stage of development, KiCad exclusively offers read-only acces
 
 ## Import a native KiCad symbol library
 
-Sign in to InvenTree and open `/plugin/kicad-library-plugin/import/` on your server.
-Administrators can also follow **Import a KiCad symbol library** in the plugin settings.
-Enable App and URL integration first. The operator needs view access to parts, categories
-and companies, plus the permissions to add or change the affected parts, manufacturer
-parts and parameters. Set up manufacturers, categories and parameter templates in InvenTree
-before importing.
+Open **Parts**, select a part category and click **Import KiCad Library** in the
+page header. After scanning, the importer selects that category as the default if it
+can contain parts. You can change it before previewing. Administrators can also use
+the link in the plugin settings. The direct path is
+`/plugin/kicad-library-plugin/import/`.
+
+Enable App, URL and User Interface integration. Set up the manufacturer companies,
+categories and parameter templates first. Operators need view access to the parts
+and company records, and permission to create or change the affected records.
+The import button is available to users with catalogue write access.
+The importer follows InvenTree's browser color mode on the same origin and falls
+back to the system preference. On narrow screens scroll the table horizontally.
 
 1. **Scan library** reads a UTF-8 `.kicad_sym` file up to 16 MiB. Inherited properties
    appear on derived symbols. Nested units belong to their parent. Check any errors
@@ -33,11 +39,138 @@ before importing.
    record warning, preview again to check which changes remain. Reviews expire after
    30 minutes and are specific to the signed-in user.
 
-Try [the sample library](tests/library.kicad_sym) with an existing manufacturer named
-`Example Components`. Select the two derived capacitors and map Voltage to a text
-parameter. The sample includes a missing base to demonstrate error reporting.
-Repeated previews show unchanged values once applied. The importer makes no supplier
-queries. KiCad chooser visibility still follows the plugin's category configuration.
+### Reuse a mapping profile
+
+Run the plugin migrations when upgrading. Give designated managers the
+**Manage shared KiCad import profiles** permission in Django. Other importers
+can select and export shared profiles, adjust mappings for one run, and choose
+their own default. They cannot overwrite shared profiles.
+
+1. Scan a library, configure the identity properties, description, default category
+   and parameter mappings, then open **Manage shared profiles → Save as new**.
+2. Choose a unique name. **Save changes** updates the selected profile for everyone.
+   **Duplicate** copies the saved configuration. Use **Save as new** to keep current
+   temporary edits as a separate profile. Rename and delete also affect all users.
+3. Select a profile and click **Make my default** to load it on future visits.
+   **Clear my default** restores manual mapping on the next visit. A saved category
+   takes precedence over the category where you launched the importer.
+4. **Export JSON** downloads the saved configuration. Managers can use **Import JSON**
+   to create a profile on another instance. Category paths and parameter names must
+   match there. Resolve missing source properties after scanning by selecting another
+   property or removing that mapping.
+
+Profiles store settings and optional rules. Select symbols and confirm the preview for
+each run. A changed or deleted profile must be reloaded before another shared edit.
+
+### Automatically select profiles for mixed libraries
+
+Upgrade through plugin migration 0011. Existing profiles stay available in **Manual or
+single profile** mode. They do not match automatically until a manager enables rules.
+
+1. In single-profile mode, save one profile per family with its category and parameter
+   mappings. Select a saved profile and expand **Automatic matching rules**.
+2. Enable matching and add up to 32 conditions. Use `Symbol name` or the exact KiCad
+   property name, such as `Reference`. Comparisons ignore case and preserve spaces.
+   Choose **ALL** for a conjunction or **ANY** for alternatives. Operators include
+   equals, does not equal, starts with, does not start with, ends with, contains,
+   does not contain, property exists and property has a value. Missing properties
+   never satisfy a condition, including a negative comparison. An empty field exists
+   but has no value. No regular expressions are needed.
+3. Set a priority from 0 to 9999. For example, use Reference equals D at 50 for diodes
+   and Reference equals D **ALL** Symbol name starts with LED at 100 for LEDs.
+   A unique highest priority wins. A tie requires a manual choice.
+4. Scan first, edit rules, then click **Test rules against library** to see a temporary
+   report for the selected profile alongside the other profiles in the active set.
+   Preview and apply are disabled during the test. **End rule test** discards the
+   temporary rules. To keep them, use **Save rules for selected profile** before
+   ending the test. Saving affects every set using that profile.
+5. Choose **Automatic profile selection** and a **Profile set**, or use all shared
+   profiles. Scan the library. The top profile selector edits a single profile.
+   The profile column controls individual rows. Changing modes, sets or the active
+   editor profile resets selections and overrides.
+
+#### Sets and personal defaults
+
+Under **Manage shared sets**, check 1–100 members and use **Save as new set**.
+**Rename or update set** replaces the name and membership. Removing a set keeps its
+profiles. Remove a profile from all sets before deleting it. Set edits require the
+same manager permission as profile edits. Anyone with importer access can choose
+**Make set my default**. A personal default set opens automatic mode on the next
+visit and replaces any personal default profile. Selecting a default profile does
+the reverse. Clearing a default restores manual mode.
+
+**Export set JSON** downloads all member names, mappings, category paths, rules and
+priorities. The version 1 file contains no symbols, inventory, selections, database
+IDs or personal defaults. Managers can use **Import set JSON** (up to 2 MiB) and
+give the new set a unique name. Pre-create referenced categories and templates.
+Identical named profiles are reused. A conflicting name or invalid mapping rejects
+the whole import. Exported configurations may reveal internal naming conventions.
+
+#### Read the classification report
+
+Click a count to filter by status, select a family, or search by name, manufacturer
+or MPN. Counts describe the whole file. Expand **Why this profile?** to inspect rule
+results and priorities. A match is a suggestion to review, not a purchasing approval.
+
+| Status | What to do |
+|---|---|
+| Matched | Check the proposed profile and category. |
+| Conflict / Unmatched | Pick a profile manually or refine the rules. |
+| Override | Check the row manually. Changing profile resets its category override and uses the new mappings. Changing category alone keeps the mappings. |
+| Invalid | Resolve identity, category or template problems. Missing optional source values are skipped. |
+| Duplicate | Review the variants and select at most one per manufacturer and MPN. Selecting two blocks both in preview. Applying a different variant later can change existing parameters. |
+| Excluded | Read the row error. Recognised net ties, Tag-Connect TC-series IDC-FP/NL programming pad footprints and malformed symbols cannot be checked. |
+
+Symbols with explicit or inherited `in_bom no` are labelled **Outside KiCad BOM**.
+The flag is informational. These components remain eligible for individual and
+bulk selection. The programming pad exclusion uses the footprint, not the MPN.
+A derived symbol can opt back in with `in_bom yes`.
+
+The symbol table has a fixed header and scrolls independently. On narrow windows
+use its bottom scrollbar or focus the table and press the arrow keys.
+
+**Select visible matches** fills the current selection up to 100, skipping overrides
+and duplicate groups. Filters preserve checked rows. **Clear selection** unchecks
+all rows. Preview verifies database identity and permissions. Resolve errors before
+applying. **Hide completed rows** hides unchanged previews and successful writes for
+this scan so the next batch is easy to select. Clear the checkbox to see them again.
+Rescan to verify the same records now show **Unchanged**. Scanning and rule tests
+do not write inventory.
+
+Developers can run `node tests/matching.cjs` from the repository root for rule and
+mapping checks, and run the Python tests with the plugin enabled in a disposable
+InvenTree Django test environment.
+
+### Walk through the sample
+
+Scan [the sample library](tests/library.kicad_sym) after creating a manufacturer
+called `Example Components`, a capacitor category and a text parameter template
+called `Rated voltage example`.
+
+| Control | Sample choice | What it does |
+|---|---|---|
+| Manufacturer | Manufacturer | Reads the company name from this KiCad property. Choose Manufacturer Name instead if that is your library's spelling. |
+| Manufacturer part number | MPN | Matches the complete ordering code within that manufacturer. The suffix in C100N-25V/R is significant. |
+| Description | Description | Copies the selected property into the part description. Choose Keep existing to preserve current descriptions. New parts without a description use the symbol name. |
+| Default category | Your capacitor category | Assigns new parts here and can move existing parts. Each row can override this choice. |
+| Add mapping | Voltage → Rated voltage example | Copies the KiCad value into the chosen InvenTree parameter. Add another mapping for each additional property you want to import. |
+
+Check **C-100n** and **C-220n** only. Both inherit the manufacturer and footprint
+from **Capacitor base**. C-220n inherits its 16 V rating, while C-100n overrides
+that rating with 25 V. Leave the base unchecked because it has no ordering code.
+The broken example has a missing parent and cannot be selected.
+
+If neither part exists, expect two creates. To reproduce the screenshot, start
+with C-100n linked to Example Components and MPN C100N-25V/R, with the mapped
+parameter set to 16 V. Preview shows its correction to 25 V and one new part.
+After applying, repeat the preview to verify both are unchanged.
+
+Open the part's **Parameters** tab to verify the voltage. To verify the ordering
+code, open **Suppliers**, scroll to **Manufacturers** and read the **MPN** column.
+The supplier table can be empty because this workflow makes no supplier queries.
+In InvenTree 1.7.6, the Suppliers tab requires a purchasable part and visibility
+of Purchasing through the Purchase Orders view role. KiCad chooser visibility
+still follows the plugin's category configuration.
 
 ![Selecting two derived symbols](images/library-selection.png)
 
