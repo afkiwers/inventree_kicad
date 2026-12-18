@@ -13,7 +13,6 @@ from plugin import InvenTreePlugin
 from plugin.mixins import AppMixin, SettingsMixin, UrlsMixin
 from rest_framework import routers
 
-from .templates import validate_name_template
 from .version import KICAD_PLUGIN_VERSION
 
 
@@ -59,13 +58,6 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
             ),
             "validator": bool,
             "default": False,
-        },
-        "KICAD_ENABLE_STOCK_COUNT_FORMAT": {
-            "name": _("Stock Count Display Format"),
-            "description": _(
-                "Shown as the part description in KiCad (right column). Type { to insert a placeholder, e.g. {part.stock:.0f}, {part.description}, {part.IPN}. A live preview is available in Plugin Configuration below."
-            ),
-            "default": "[Stock: {part.stock:.0f}] {part.description}",
         },
         "DEFAULT_FOR_MISSING_SYMBOL": {
             "name": _("Backup KiCad Symbol"),
@@ -148,14 +140,6 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
             "validator": bool,
             "default": False,
         },
-        "KICAD_NAME_TEMPLATE": {
-            "name": _("Part Name Template"),
-            "description": _(
-                "Optional template for the part name sent to KiCad, which links placed symbols to the library, e.g. {part.IPN} or {param[Legacy ID]}. Empty: part name (or IPN, see above). Changing it breaks the library link of already placed symbols; names should be unique."
-            ),
-            "default": "",
-            "validator": validate_name_template,
-        },
         "KICAD_ENABLE_MANUFACTURER_DATA": {
             "name": _("Add Manufacturer Data to KiCad Parts"),
             "description": _(
@@ -231,6 +215,48 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
         """Store the list of field renames (already validated)."""
         self.plugin_config().set_metadata(self.FIELD_MAPPING_KEY, rows)
 
+    # Metadata key used to store the part name template (empty = not used). Edited in the
+    # plugin configuration panel only, so it is not one of the SETTINGS.
+    NAME_TEMPLATE_KEY = "kicad_name_template"
+
+    def get_name_template(self) -> str:
+        """Return the stored part name template."""
+        template = self.plugin_config().get_metadata(self.NAME_TEMPLATE_KEY)
+        return str(template or "").strip()
+
+    def set_name_template(self, template: str):
+        """Store the part name template."""
+        self.plugin_config().set_metadata(self.NAME_TEMPLATE_KEY, template)
+
+    # Metadata key used to store the stock count display format, edited in the plugin
+    # configuration panel only. It used to be a setting with the legacy key below.
+    STOCK_FORMAT_KEY = "kicad_stock_count_format"
+    LEGACY_STOCK_FORMAT_SETTING = "KICAD_ENABLE_STOCK_COUNT_FORMAT"
+    DEFAULT_STOCK_FORMAT = "[Stock: {part.stock:.0f}] {part.description}"
+
+    def get_stock_format(self) -> str:
+        """Return the stock count display format.
+
+        A format saved with an earlier version (as a setting) is used until a new one is saved.
+        """
+        from plugin.models import PluginSetting
+
+        config = self.plugin_config()
+        stored = config.get_metadata(self.STOCK_FORMAT_KEY)
+
+        if stored is not None:
+            return str(stored)
+
+        legacy = PluginSetting.objects.filter(
+            plugin=config, key__iexact=self.LEGACY_STOCK_FORMAT_SETTING
+        ).first()
+
+        return legacy.value if legacy else self.DEFAULT_STOCK_FORMAT
+
+    def set_stock_format(self, format_string: str):
+        """Store the stock count display format."""
+        self.plugin_config().set_metadata(self.STOCK_FORMAT_KEY, format_string)
+
     def get_admin_context(self) -> dict:
         """Context data for the custom settings panel."""
         return {
@@ -238,15 +264,9 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
             "field_mapping_url": f"/{self.base_url}api/field-mapping/",
             "enable_setting_url": f"/api/plugins/{self.slug}/settings/KICAD_ENABLE_MANUFACTURER_DATA/",
             "stock_enable_setting_url": f"/api/plugins/{self.slug}/settings/KICAD_ENABLE_STOCK_COUNT/",
-            "stock_format_setting_url": f"/api/plugins/{self.slug}/settings/KICAD_ENABLE_STOCK_COUNT_FORMAT/",
+            "stock_format_url": f"/{self.base_url}api/stock-format/",
             "stock_format_preview_url": f"/{self.base_url}api/stock-format-preview/",
-            # Used to find InvenTree's "Edit Setting" dialog for the format (autocompletion)
-            "stock_format_setting_name": str(
-                self.SETTINGS["KICAD_ENABLE_STOCK_COUNT_FORMAT"]["name"]
-            ),
-            "name_template_setting_name": str(
-                self.SETTINGS["KICAD_NAME_TEMPLATE"]["name"]
-            ),
+            "name_template_url": f"/{self.base_url}api/name-template/",
         }
 
     def setup_urls(self):
@@ -277,6 +297,18 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
                 viewsets.StockFormatPreview.as_view(),
                 {"plugin": self},
                 name="kicad-stock-format-preview",
+            ),
+            re_path(
+                r"^name-template/$",
+                viewsets.NameTemplate.as_view(),
+                {"plugin": self},
+                name="kicad-name-template",
+            ),
+            re_path(
+                r"^stock-format/$",
+                viewsets.StockFormat.as_view(),
+                {"plugin": self},
+                name="kicad-stock-format",
             ),
             re_path("", include(api_category_router.urls)),
         ]

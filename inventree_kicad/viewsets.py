@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from InvenTree.helpers import str2bool
 from part.models import Part, PartCategory
@@ -11,6 +12,7 @@ from inventree_kicad.templates import (
     EXAMPLE_STOCK,
     preview_template,
     template_error,
+    validate_name_template,
 )
 
 
@@ -239,11 +241,89 @@ class FieldMapping(views.APIView):
         return self.mapping_response(plugin)
 
 
+class NameTemplate(views.APIView):
+    """Read / update the part name template.
+
+    - GET: {"template": "<template>"}
+    - PUT: {"template": "<template>"} stores it (empty = not used),
+      or returns a 400 response with {"error": "<reason>"} if it is invalid
+    """
+
+    permission_classes = [
+        permissions.IsAdminUser,
+    ]
+
+    def get(self, request, *args, **kwargs):
+        """Return the part name template"""
+        return response.Response({"template": kwargs["plugin"].get_name_template()})
+
+    def put(self, request, *args, **kwargs):
+        """Replace the part name template"""
+        plugin = kwargs["plugin"]
+        template = request.data.get("template")
+
+        if not isinstance(template, str):
+            return response.Response({"error": "Expected a string"}, status=400)
+
+        try:
+            validate_name_template(
+                template,
+                stock_enabled=serializers.KicadPartSerializer.stock_count_enabled(
+                    plugin
+                ),
+            )
+        except ValidationError as exc:
+            return response.Response({"error": exc.messages[0]}, status=400)
+
+        plugin.set_name_template(template.strip())
+        return response.Response({"template": plugin.get_name_template()})
+
+
+class StockFormat(views.APIView):
+    """Read / update the stock count display format.
+
+    - GET: {"format": "<format string>"}
+    - PUT: {"format": "<format string>"} stores it,
+      or returns a 400 response with {"error": "<reason>"} if it is invalid
+    """
+
+    permission_classes = [
+        permissions.IsAdminUser,
+    ]
+
+    def get(self, request, *args, **kwargs):
+        """Return the stock count display format"""
+        return response.Response({"format": kwargs["plugin"].get_stock_format()})
+
+    def put(self, request, *args, **kwargs):
+        """Replace the stock count display format"""
+        plugin = kwargs["plugin"]
+        format_string = request.data.get("format")
+
+        if not isinstance(format_string, str):
+            return response.Response({"error": "Expected a string"}, status=400)
+
+        try:
+            serializers.format_stock_description(
+                format_string, EXAMPLE_PART, EXAMPLE_STOCK, params=EXAMPLE_PARAMS
+            )
+        except Exception as exc:
+            error = template_error(
+                exc, "Only {0} (description) and {1} (stock) are available"
+            )
+            return response.Response({"error": error}, status=400)
+
+        plugin.set_stock_format(format_string)
+        return response.Response({"format": plugin.get_stock_format()})
+
+
 class StockFormatPreview(views.APIView):
     """Preview the stock count display format using an example part.
 
     - POST: {"format": "<format string>"} -> {"preview": "<formatted description>"}
       or a 400 response with {"error": "<reason>"} if the format is invalid
+    - With "type": "template", the string is checked as a part name / field mapping
+      template instead, where {0} and {1} are not available
     """
 
     permission_classes = [
@@ -257,14 +337,24 @@ class StockFormatPreview(views.APIView):
         if not isinstance(format_string, str):
             return response.Response({"error": "Expected a string"}, status=400)
 
+        is_template = request.data.get("type") == "template"
+
         try:
-            preview = serializers.format_stock_description(
-                format_string, EXAMPLE_PART, EXAMPLE_STOCK, params=EXAMPLE_PARAMS
-            )
+            if is_template:
+                plugin = kwargs["plugin"]
+                preview = preview_template(
+                    format_string,
+                    stock_enabled=serializers.KicadPartSerializer.stock_count_enabled(
+                        plugin
+                    ),
+                )
+            else:
+                preview = serializers.format_stock_description(
+                    format_string, EXAMPLE_PART, EXAMPLE_STOCK, params=EXAMPLE_PARAMS
+                )
         except Exception as exc:
-            error = template_error(
-                exc, "Only {0} (description) and {1} (stock) are available"
-            )
+            hint = "Only {0} (description) and {1} (stock) are available"
+            error = template_error(exc, None if is_template else hint)
             return response.Response({"error": error}, status=400)
 
         return response.Response({"preview": preview})

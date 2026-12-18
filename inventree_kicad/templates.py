@@ -96,6 +96,9 @@ def template_error(exc, positional_hint=None) -> str:
 
         return f"Unknown part attribute: {name or exc}"
 
+    if isinstance(exc, ValueError):
+        return f"Syntax error: {exc}"
+
     return str(exc)
 
 
@@ -130,12 +133,12 @@ def preview_template(format_string: str, *, stock_enabled=False) -> str:
     )
 
 
-def validate_name_template(value):
-    """Setting validator for the part name template (empty = not used)."""
+def validate_name_template(value, *, stock_enabled=False):
+    """Raise a ValidationError if the part name template is invalid (empty = not used)."""
     if not str(value or "").strip():
         return
 
     try:
-        preview_template(str(value))
+        preview_template(str(value), stock_enabled=stock_enabled)
     except Exception as exc:
         raise ValidationError(template_error(exc))

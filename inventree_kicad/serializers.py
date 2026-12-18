@@ -143,9 +143,7 @@ class KicadPartSerializer(serializers.ModelSerializer):
             self.use_ipn = str2bool(
                 self.plugin.get_setting("KICAD_USE_IPN_AS_NAME", False)
             )
-            self.name_template = str(
-                self.plugin.get_setting("KICAD_NAME_TEMPLATE", "") or ""
-            ).strip()
+            self.name_template = self.plugin.get_name_template()
 
         if self.name_template:
             try:
@@ -216,9 +214,7 @@ class KicadPartSerializer(serializers.ModelSerializer):
 
         if self.enable_stock_count:
             if not hasattr(self, "stock_count_format"):
-                self.stock_count_format = self.plugin.get_setting(
-                    "KICAD_ENABLE_STOCK_COUNT_FORMAT", False
-                )
+                self.stock_count_format = self.plugin.get_stock_format()
 
             # In-stock quantity should be annotated to the queryset
             stock_count = self.get_unallocated_stock(part)

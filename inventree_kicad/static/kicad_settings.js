@@ -5,13 +5,14 @@
  *   manufacturer / supplier data. The selection is stored by the plugin
  *   (as plugin metadata) via the plugin's own supplier-filter API endpoint.
  *   An empty selection means that all suppliers are included.
- * - Stock count display format: editor for the KICAD_ENABLE_STOCK_COUNT_FORMAT setting,
- *   with placeholder autocompletion and a live preview.
+ * - Stock count display format: editor with placeholder autocompletion and a live preview,
+ *   stored via the plugin's stock-format API endpoint.
+ * - Part name template: editor with placeholder autocompletion and a preview, stored via the
+ *   plugin's name-template API endpoint.
  * - KiCad field mapping: table which renames fields sent to KiCad (e.g. IPN -> SKU) or fills
  *   them from templates (e.g. {part.IPN} -> SKU), stored as plugin metadata via the plugin's
  *   field-mapping API endpoint.
- * - Templates ({part.*}, {param[...]}) get autocompletion, also in InvenTree's setting dialogs
- *   for the stock count display format and the part name template.
+ * - Templates ({part.*}, {param[...]}) get autocompletion.
  */
 
 function escapeHtml(text) {
@@ -55,9 +56,14 @@ const STOCK_PLACEHOLDERS = [
 // Field mapping templates and the part name template
 const TEMPLATE_PLACEHOLDERS = [...PART_PLACEHOLDERS];
 
+// Set once the parameter names are known, so unknown {param[...]} names can be reported
+let parameterNamesLoaded = false;
+
 // Add {param[<name>]} for every parameter template (in place, so attached inputs see them too)
 function addParameterPlaceholders(names) {
     const placeholders = (names ?? []).map((name) => ({ text: `param[${name}]`, description: 'Parameter' }));
+
+    parameterNamesLoaded ||= Array.isArray(names);
 
     [STOCK_PLACEHOLDERS, TEMPLATE_PLACEHOLDERS].forEach((list) => {
         const known = new Set(list.map((p) => p.text));
@@ -66,18 +72,106 @@ function addParameterPlaceholders(names) {
 }
 
 /**
+ * Check a template: syntax and placeholder names by the server, parameter names here
+ * (the server renders a missing parameter as empty). type 'template' disallows {0} and {1}.
+ * Resolves to null if fine, otherwise to { message, fromServer }.
+ */
+function templateValidator(api, previewUrl, placeholders, type) {
+    return async (value) => {
+        if (!/[{}]/.test(value)) {
+            return null;
+        }
+
+        try {
+            await api.post(previewUrl, { format: value, type });
+        } catch (error) {
+            const message = error?.response?.data?.error;
+            return message ? { message, fromServer: true } : null;
+        }
+
+        if (!parameterNamesLoaded) {
+            return null;
+        }
+
+        const known = new Set(placeholders.map((p) => p.text.toLowerCase()));
+        const unknown = [...value.matchAll(/(?<!\{)\{param\[([^\]{}]*)\]/g)]
+            .find((match) => !known.has(`param[${match[1]}]`.toLowerCase()));
+
+        return unknown ? { message: `No parameter named "${unknown[1]}"`, fromServer: false } : null;
+    };
+}
+
+/**
  * Add placeholder autocompletion to a text input: typing "{" lists the placeholders,
  * which are inserted with the arrow keys and Enter / Tab, or by clicking them.
  *
- * Works for inputs controlled by React (InvenTree's setting dialog) as well: the value is set
- * through the native setter and an "input" event is dispatched, so React picks up the change.
+ * The value is set through the native setter and an "input" event is dispatched.
+ *
+ * With a validate function (see templateValidator), the input is shown in red if the template
+ * is wrong, and the reason is written to messageElement (created below the input if not given).
  */
-function attachPlaceholderAutocomplete(input, placeholders) {
+function attachPlaceholderAutocomplete(input, placeholders, { validate, messageElement, onError } = {}) {
     const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
 
     let menu = null;
     let matches = [];
     let activeIndex = 0;
+    let checkTimer = null;
+    let checkSeq = 0;
+
+    function showError(error) {
+        input.style.borderColor = error ? 'var(--mantine-color-red-filled, #e03131)' : '';
+        input.style.backgroundColor = error ? 'rgba(224, 49, 49, 0.12)' : '';
+        input.setAttribute('aria-invalid', error ? 'true' : 'false');
+
+        if (!messageElement && error) {
+            messageElement = document.createElement('div');
+            messageElement.style.cssText = `font-size: 0.85em; margin-top: 4px;
+                color: var(--mantine-color-red-text, #e03131);`;
+            // Below Mantine's input wrapper, so the input layout is not changed
+            (input.closest('.mantine-Input-wrapper') ?? input).insertAdjacentElement('afterend', messageElement);
+        }
+
+        if (messageElement) {
+            messageElement.textContent = error?.message ?? '';
+        }
+
+        onError?.(error);
+    }
+
+    async function check() {
+        const value = input.value;
+        const seq = ++checkSeq;
+        const token = currentToken();
+
+        // Still typing a placeholder: no error while there are suggestions for it
+        if (menu) {
+            showError(null);
+            return;
+        }
+
+        if (token && input === document.activeElement && value[token.end] !== '}') {
+            const known = placeholders.some((p) => p.text === token.token);
+
+            if (!known) {
+                showError({ message: `No placeholder matches {${token.token}` });
+                return;
+            }
+        }
+
+        const error = await validate(value);
+
+        if (seq === checkSeq && value === input.value) {
+            showError(error);
+        }
+    }
+
+    function scheduleCheck() {
+        if (validate) {
+            clearTimeout(checkTimer);
+            checkTimer = setTimeout(check, 250);
+        }
+    }
 
     // Return the placeholder being typed at the caret, i.e. the text after an unclosed "{"
     function currentToken() {
@@ -103,7 +197,30 @@ function attachPlaceholderAutocomplete(input, placeholders) {
         return { start: open + 1, end: caret, token };
     }
 
+    // Below the input, or above it if there is more room there, limited to the visible window
+    function positionMenu(event) {
+        if (!menu || (event && menu.contains(event.target))) {
+            return;
+        }
+
+        const rect = input.getBoundingClientRect();
+        const below = window.innerHeight - rect.bottom - 10;
+        const above = rect.top - 10;
+
+        menu.style.maxHeight = '240px';
+        const openUp = below < menu.offsetHeight && above > below;
+
+        menu.style.maxHeight = `${Math.max(0, Math.min(240, openUp ? above : below))}px`;
+        menu.style.left = `${rect.left}px`;
+        menu.style.width = `${rect.width}px`;
+        menu.style.top = openUp ? '' : `${rect.bottom + 2}px`;
+        menu.style.bottom = openUp ? `${window.innerHeight - rect.top + 2}px` : '';
+    }
+
     function closeMenu() {
+        // Capture: also catches scrolling of the drawer or dialog around the input
+        window.removeEventListener('scroll', positionMenu, true);
+        window.removeEventListener('resize', positionMenu);
         menu?.remove();
         menu = null;
         matches = [];
@@ -128,12 +245,9 @@ function attachPlaceholderAutocomplete(input, placeholders) {
             });
 
             document.body.appendChild(menu);
+            window.addEventListener('scroll', positionMenu, true);
+            window.addEventListener('resize', positionMenu);
         }
-
-        const rect = input.getBoundingClientRect();
-        menu.style.left = `${rect.left}px`;
-        menu.style.top = `${rect.bottom + 2}px`;
-        menu.style.width = `${rect.width}px`;
 
         menu.innerHTML = matches
             .map(
@@ -146,6 +260,7 @@ function attachPlaceholderAutocomplete(input, placeholders) {
             )
             .join('');
 
+        positionMenu();
         menu.querySelector(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' });
     }
 
@@ -176,23 +291,33 @@ function attachPlaceholderAutocomplete(input, placeholders) {
 
         matches = found;
         activeIndex = Math.min(activeIndex, matches.length - 1);
+        clearTimeout(checkTimer);
+        checkSeq++;
+        showError(null);
         renderMenu();
     }
 
     function accept(placeholder) {
         const token = currentToken();
-
-        if (!token) {
-            return;
-        }
-
         const value = input.value;
-        const closing = value[token.end] === '}' ? '' : '}';
-        const caret = token.start + placeholder.text.length + 1;
+        let text;
+        let caret;
+
+        if (token) {
+            const closing = value[token.end] === '}' ? '' : '}';
+            text = value.slice(0, token.start) + placeholder.text + closing + value.slice(token.end);
+            caret = token.start + placeholder.text.length + 1;
+        } else {
+            // Picked from the full list: insert the placeholder at the caret
+            const start = input.selectionStart ?? value.length;
+            const end = input.selectionEnd ?? start;
+            text = `${value.slice(0, start)}{${placeholder.text}}${value.slice(end)}`;
+            caret = start + placeholder.text.length + 2;
+        }
 
         closeMenu();
 
-        valueSetter.call(input, value.slice(0, token.start) + placeholder.text + closing + value.slice(token.end));
+        valueSetter.call(input, text);
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.setSelectionRange(caret, caret);
     }
@@ -202,6 +327,7 @@ function attachPlaceholderAutocomplete(input, placeholders) {
     input.addEventListener('input', () => {
         activeIndex = 0;
         updateMenu();
+        scheduleCheck();
     });
 
     input.addEventListener('keydown', (event) => {
@@ -219,6 +345,7 @@ function attachPlaceholderAutocomplete(input, placeholders) {
         } else if (event.key === 'Escape') {
             // Close only the suggestions, not the setting dialog
             closeMenu();
+            scheduleCheck();
         } else {
             return;
         }
@@ -231,48 +358,204 @@ function attachPlaceholderAutocomplete(input, placeholders) {
     input.addEventListener('keyup', (event) => {
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
             updateMenu();
+            scheduleCheck();
         }
     });
-    input.addEventListener('click', updateMenu);
-    input.addEventListener('blur', closeMenu);
-}
+    input.addEventListener('click', () => {
+        updateMenu();
+        scheduleCheck();
+    });
+    input.addEventListener('blur', () => {
+        closeMenu();
+        scheduleCheck();
+    });
 
-/**
- * Add placeholder autocompletion to InvenTree's "Edit Setting" dialog for the given setting.
- * The dialog is rendered by InvenTree, so we watch the page for it to open.
- * Stops watching once the settings panel has been closed.
- */
-function watchSettingDialog(panel, settingName, placeholders) {
-    let scheduled = false;
+    // A value which is already there
+    scheduleCheck();
 
-    function enhance() {
-        scheduled = false;
-
-        document.querySelectorAll('[role="dialog"]').forEach((dialog) => {
-            if (!dialog.textContent.includes(settingName)) {
+    return {
+        // Open the list of all placeholders, or close it, e.g. for a dropdown button
+        toggle() {
+            if (menu) {
+                closeMenu();
+                scheduleCheck();
                 return;
             }
 
-            const input = dialog.querySelector('input:not([type]), input[type="text"]');
+            input.focus();
+            matches = [...placeholders];
+            activeIndex = 0;
+            showError(null);
+            renderMenu();
+        },
+    };
+}
 
-            if (input && !input.dataset.kicadAutocomplete) {
-                input.dataset.kicadAutocomplete = 'true';
-                attachPlaceholderAutocomplete(input, placeholders);
-            }
-        });
+
+/**
+ * Editor for the part name template. Saved with a button rather than automatically, as
+ * changing the part name breaks the library link of symbols already placed in schematics.
+ */
+function renderNameTemplateEditor(section, api, context) {
+    const templateUrl = context.name_template_url
+        ?? '/plugin/kicad-library-plugin/api/name-template/';
+    const previewUrl = context.stock_format_preview_url
+        ?? '/plugin/kicad-library-plugin/api/stock-format-preview/';
+
+    section.innerHTML = `
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div>
+            <strong>Part Name Template</strong>
+            <div style="font-size: 0.85em; opacity: 0.75;">
+                The part name sent to KiCad, which links placed symbols to the library.
+                Type <code>{</code> to insert a placeholder. Leave empty to use the part name (or IPN).
+                Changing it breaks the library link of already placed symbols; names should be unique.
+            </div>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center;">
+            <div style="position: relative; flex: 1; min-width: 0; display: flex;">
+                <input data-role="name-template" type="text" spellcheck="false" autocomplete="off" disabled
+                    placeholder="e.g. {part.IPN}"
+                    style="flex: 1; min-width: 0; font-family: monospace; ${INPUT_STYLE} padding-right: 32px;" />
+                <button data-role="dropdown" type="button" title="Show placeholders" disabled
+                    style="position: absolute; right: 2px; top: 0; bottom: 0; width: 28px; cursor: pointer;
+                           border: none; background: none; font-size: 10px;
+                           color: var(--mantine-color-text, inherit);">&#9660;</button>
+            </div>
+            <button data-role="save" type="button" disabled
+                style="padding: 6px 10px; border-radius: 4px; cursor: pointer;
+                       border: 1px solid var(--mantine-color-default-border, #ccc);
+                       background: var(--mantine-color-default, #fff);
+                       color: var(--mantine-color-text, inherit);">Save</button>
+        </div>
+        <div data-role="name-error"
+            style="font-size: 0.85em; color: var(--mantine-color-red-text, #e03131);"></div>
+        <div style="font-size: 0.85em;">
+            <span style="opacity: 0.75;">Preview (example part):</span>
+            <span data-role="name-preview" style="font-family: monospace;"></span>
+        </div>
+        <div data-role="name-status" style="font-size: 0.85em; opacity: 0.75;">Loading...</div>
+    </div>
+    `;
+
+    const input = section.querySelector('[data-role="name-template"]');
+    const saveButton = section.querySelector('[data-role="save"]');
+    const dropdownButton = section.querySelector('[data-role="dropdown"]');
+    const errorDiv = section.querySelector('[data-role="name-error"]');
+    const previewSpan = section.querySelector('[data-role="name-preview"]');
+    const statusDiv = section.querySelector('[data-role="name-status"]');
+
+    let savedValue = '';
+    let valid = false;
+    let previewTimer = null;
+    let previewSeq = 0;
+
+    function update() {
+        const changed = input.value !== savedValue;
+        saveButton.disabled = !changed || !valid;
+        saveButton.style.opacity = saveButton.disabled ? '0.5' : '';
+        statusDiv.textContent = changed ? 'Not saved' : '';
     }
 
-    const observer = new MutationObserver(() => {
-        if (!document.body.contains(panel)) {
-            observer.disconnect();
-        } else if (!scheduled) {
-            scheduled = true;
-            requestAnimationFrame(enhance);
+    function updatePreview() {
+        const value = input.value;
+        const seq = ++previewSeq;
+
+        api.post(previewUrl, { format: value, type: 'template' })
+            .then((response) => {
+                if (seq !== previewSeq) {
+                    return;
+                }
+
+                valid = true;
+                previewSpan.style.color = '';
+                previewSpan.textContent = response.data?.preview
+                    || '(empty - the part name or IPN is used)';
+                update();
+            })
+            .catch((error) => {
+                if (seq !== previewSeq) {
+                    return;
+                }
+
+                valid = false;
+                previewSpan.style.color = 'var(--mantine-color-red-text, #e03131)';
+                previewSpan.textContent = error?.response?.data?.error ?? error?.message ?? String(error);
+                update();
+            });
+    }
+
+    function save() {
+        if (saveButton.disabled) {
+            return;
         }
+
+        const value = input.value;
+        saveButton.disabled = true;
+        statusDiv.textContent = 'Saving...';
+
+        api.put(templateUrl, { template: value })
+            .then(() => {
+                savedValue = value;
+                update();
+                statusDiv.textContent = 'Saved';
+            })
+            .catch((error) => {
+                update();
+                const message = error?.response?.data?.error ?? error?.message ?? error;
+                statusDiv.textContent = `Error saving template: ${message}`;
+            });
+    }
+
+    function load(value) {
+        savedValue = value;
+        input.value = value;
+        updatePreview();
+    }
+
+    input.addEventListener('input', () => {
+        // Not valid until the server has checked the new value
+        valid = false;
+        update();
+        clearTimeout(previewTimer);
+        previewTimer = setTimeout(updatePreview, 300);
     });
 
-    observer.observe(document.body, { childList: true, subtree: true });
-    enhance();
+    saveButton.addEventListener('click', save);
+
+    api.get(templateUrl)
+        .then((response) => {
+            load(response.data?.template ?? '');
+            input.disabled = false;
+            statusDiv.textContent = '';
+
+            // Attached once the value is there, so it is checked right away
+            const autocomplete = attachPlaceholderAutocomplete(input, TEMPLATE_PLACEHOLDERS, {
+                validate: templateValidator(api, previewUrl, TEMPLATE_PLACEHOLDERS, 'template'),
+                messageElement: errorDiv,
+                // Server errors are already shown in place of the preview
+                onError: (error) => {
+                    if (error?.fromServer) {
+                        errorDiv.textContent = '';
+                    }
+                },
+            });
+
+            dropdownButton.disabled = false;
+            // Keep the focus and the caret position in the input
+            dropdownButton.addEventListener('mousedown', (event) => event.preventDefault());
+            dropdownButton.addEventListener('click', () => autocomplete.toggle());
+
+            // Added after the autocompletion, which uses Enter to insert a suggestion
+            input.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' && !event.defaultPrevented) {
+                    save();
+                }
+            });
+        })
+        .catch((error) => {
+            statusDiv.textContent = `Error loading template: ${error?.message ?? error}`;
+        });
 }
 
 export function renderPluginSettings(target, data) {
@@ -286,16 +569,14 @@ export function renderPluginSettings(target, data) {
     <div style="display: flex; flex-direction: column; gap: 24px;">
         <div data-role="supplier-section"></div>
         <div data-role="stock-section"></div>
+        <div data-role="name-section"></div>
         <div data-role="field-mapping-section"></div>
     </div>
     `;
 
     const stockEditor = renderStockFormatEditor(target.querySelector('[data-role="stock-section"]'), api, context);
+    renderNameTemplateEditor(target.querySelector('[data-role="name-section"]'), api, context);
     renderFieldMappingEditor(target.querySelector('[data-role="field-mapping-section"]'), api, context);
-
-    // The regular settings list edits the format in a dialog: add the autocompletion there as well
-    watchSettingDialog(target, context.stock_format_setting_name ?? 'Stock Count Display Format', STOCK_PLACEHOLDERS);
-    watchSettingDialog(target, context.name_template_setting_name ?? 'Part Name Template', TEMPLATE_PLACEHOLDERS);
 
     const supplierSection = target.querySelector('[data-role="supplier-section"]');
 
@@ -531,8 +812,8 @@ export function renderPluginSettings(target, data) {
 function renderStockFormatEditor(section, api, context) {
     const enableUrl = context.stock_enable_setting_url
         ?? '/api/plugins/kicad-library-plugin/settings/KICAD_ENABLE_STOCK_COUNT/';
-    const formatUrl = context.stock_format_setting_url
-        ?? '/api/plugins/kicad-library-plugin/settings/KICAD_ENABLE_STOCK_COUNT_FORMAT/';
+    const formatUrl = context.stock_format_url
+        ?? '/plugin/kicad-library-plugin/api/stock-format/';
     const previewUrl = context.stock_format_preview_url
         ?? '/plugin/kicad-library-plugin/api/stock-format-preview/';
 
@@ -553,6 +834,8 @@ function renderStockFormatEditor(section, api, context) {
             <input data-role="format" type="text" spellcheck="false" autocomplete="off"
                 style="width: 100%; box-sizing: border-box; font-family: monospace; ${INPUT_STYLE}" />
         </div>
+        <div data-role="format-error"
+            style="font-size: 0.85em; color: var(--mantine-color-red-text, #e03131);"></div>
         <div style="font-size: 0.85em;">
             <span style="opacity: 0.75;">Preview (example part):</span>
             <span data-role="preview" style="font-family: monospace;"></span>
@@ -583,7 +866,19 @@ function renderStockFormatEditor(section, api, context) {
         statusDiv.textContent = text;
     }
 
-    attachPlaceholderAutocomplete(input, STOCK_PLACEHOLDERS);
+    const formatError = section.querySelector('[data-role="format-error"]');
+    const validate = templateValidator(api, previewUrl, STOCK_PLACEHOLDERS);
+
+    attachPlaceholderAutocomplete(input, STOCK_PLACEHOLDERS, {
+        validate,
+        messageElement: formatError,
+        // Server errors are already shown in place of the preview
+        onError: (error) => {
+            if (error?.fromServer) {
+                formatError.textContent = '';
+            }
+        },
+    });
     input.addEventListener('input', schedulePreview);
 
     // --- Preview and saving ---
@@ -625,7 +920,7 @@ function renderStockFormatEditor(section, api, context) {
         }
 
         setStatus('Saving...');
-        api.patch(formatUrl, { value })
+        api.put(formatUrl, { format: value })
             .then(() => {
                 savedValue = value;
                 setStatus('Saved');
@@ -635,7 +930,7 @@ function renderStockFormatEditor(section, api, context) {
 
     function loadFormat() {
         return api.get(formatUrl).then((response) => {
-            input.value = response.data?.value ?? '';
+            input.value = response.data?.format ?? '';
             savedValue = input.value;
             updatePreview();
         });
@@ -658,11 +953,6 @@ function renderStockFormatEditor(section, api, context) {
                     loadFormat();
                     return true;
                 }
-            } else if (url.endsWith(formatUrl) && document.activeElement !== input) {
-                // Saved from the regular settings list
-                input.value = value ?? '';
-                savedValue = input.value;
-                updatePreview();
             }
 
             return false;
@@ -705,6 +995,8 @@ function renderFieldMappingEditor(section, api, context) {
     </div>
     `;
 
+    const previewUrl = context.stock_format_preview_url
+        ?? '/plugin/kicad-library-plugin/api/stock-format-preview/';
     const datalist = section.querySelector('datalist');
     const rowsDiv = section.querySelector('[data-role="rows"]');
     const statusDiv = section.querySelector('[data-role="status"]');
@@ -770,13 +1062,25 @@ function renderFieldMappingEditor(section, api, context) {
                         <button data-remove="${i}" type="button" title="Remove" style="${BUTTON_STYLE}">&times;</button>
                     </div>
                     <div data-role="hint" style="font-size: 0.85em; opacity: 0.75;"></div>
+                    <div data-role="check" style="font-size: 0.85em; color: var(--mantine-color-red-text, #e03131);"></div>
                     <div data-role="error" style="font-size: 0.85em; color: var(--mantine-color-red-text, #e03131);"></div>
                 </div>`
             )
             .join('');
 
         rowsDiv.querySelectorAll('[data-field="from"]').forEach((input) => {
-            attachPlaceholderAutocomplete(input, TEMPLATE_PLACEHOLDERS);
+            const rowDiv = input.closest('[data-row]');
+
+            attachPlaceholderAutocomplete(input, TEMPLATE_PLACEHOLDERS, {
+                validate: templateValidator(api, previewUrl, TEMPLATE_PLACEHOLDERS, 'template'),
+                messageElement: rowDiv.querySelector('[data-role="check"]'),
+                // Don't show the same problem twice
+                onError: (error) => {
+                    if (error) {
+                        rowDiv.querySelector('[data-role="error"]').textContent = '';
+                    }
+                },
+            });
         });
 
         updateHints();
@@ -784,7 +1088,8 @@ function renderFieldMappingEditor(section, api, context) {
 
     function showErrors(errors) {
         rowsDiv.querySelectorAll('[data-row]').forEach((rowDiv) => {
-            rowDiv.querySelector('[data-role="error"]').textContent = errors[rowDiv.dataset.row] ?? '';
+            const checked = rowDiv.querySelector('[data-role="check"]').textContent;
+            rowDiv.querySelector('[data-role="error"]').textContent = checked ? '' : errors[rowDiv.dataset.row] ?? '';
         });
     }
 
