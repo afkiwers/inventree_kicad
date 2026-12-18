@@ -30,13 +30,13 @@ The following table shows the compatibility between the **InvenTree KiCad Plugin
 
 There are several methods available for installing this plugin. To gain a comprehensive understanding of the installation process, please refer to the [InvenTree - Installing a Plugin Guide](https://docs.inventree.org/en/latest/plugins/install/#installation-methods). Depending on your preferred approach, the following instructions will provide you with the necessary information.
 
-Prior to plugin installation, ensure that you've activated both **URL Integration** and **App Integration**. You can accomplish this by going to Settings → Plugin Settings → Plugins. Additionally, if you're operating within a Docker environment, be sure to enable **Check plugins on startup** as well.
+Prior to plugin installation, ensure that you've activated both **URL Integration** and **App Integration**. You can accomplish this by going to **Admin Center → Plugins** and opening the **Plugin Settings** section. Additionally, if you're operating within a Docker environment, be sure to enable **Check plugins on startup** as well.
 
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/plugin_general_settings.png)
 
 ### Through GitHub
 
-Navigate to the **Plugin Settings** and click on the Install Plugin button. This will trigger a new window to appear, prompting you to enter the following information:
+Go to **Admin Center → Plugins** and click the **Install Plugin** button above the plugin list. In the window which appears, enter the following information, switch on **Confirm plugin installation** and click **Install**:
 
 - Package Name: inventree-kicad-plugin
 - Source URL: <git+https://github.com/afkiwers/inventree_kicad>
@@ -49,21 +49,45 @@ The plugin can be found here: [inventree-kicad-plugin](https://pypi.org/project/
 
 - Package Name: inventree-kicad-plugin
 
+Leave **Source URL** empty. Leave **Version** empty to install the latest version.
+
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/pip_install.png)
 
 **IMPORTANT**: Remember to restart your server and run the migrate command to implement the model changes required for this plugin. Failure to do so may result in the plugin encountering issues and not functioning correctly.
 
 ## Configure Plugin Settings
 
-After installing the plugin, head over to the Plugin Settings and activate it. Look for **KiCadLibraryPlugin** in the list of available plugins. 
+After installing the plugin, activate it: go to **Admin Center → Plugins**, look for **KiCadLibraryPlugin** in the list of plugins and select **Activate** from its `...` menu.
 
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/plugin_settings.png)
 
-
-Once activated, you'll see a new plugin **KiCad Library Endpoint** on the left hand side. Click on it to open the plugin and proceed with the setup process.
+Click on the plugin to open it and proceed with the setup.
 
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/new_plugin.png)
 
+The plugin is configured in two sections of this page:
+
+- **Plugin Settings**: the options listed below.
+- **Plugin Configuration** (closed by default, click to open it): [supplier selection](#manufacturer-and-supplier-data), [stock format](#display-stock-information-in-kicad), [part name template](#part-name--symbol-link) and [field mapping](#kicad-field-mapping).
+
+### Settings Reference
+
+| Setting | Default | Description |
+| ------- | ------- | ----------- |
+| **Enable Sub-Category Parts** | on | A KiCad category also lists the parts of its sub-categories. |
+| **Display Available Stock** | off | Show [stock information](#display-stock-information-in-kicad) in KiCad. |
+| **Backup KiCad Symbol** | empty | Symbol used for parts which have none. |
+| **Include IPN** | do not include | Send the IPN as a field (hidden or shown in the schematic), or as the value. |
+| **Symbol / Footprint / Reference / Value Parameter** | not set | The part parameter which holds the [symbol, footprint, reference or value](#default-settings-for-categories). |
+| **Field Visibility Parameter** | not set | Per-part list of [fields to show](#setting-default-visibility-of-footprint-parameters) in the schematic. |
+| **Global Field Visibility Parameter** | `Kicad_Visible_Fields` | Comma-separated parameter names to show for all parts. |
+| **BOM / Board / Simulation Exclusion Parameter** | not set | See [Excluding Parts](#excluding-parts). |
+| **Use IPN Instead of Name** | off | Use the IPN as the [part name](#part-name--symbol-link). |
+| **Add Manufacturer Data to KiCad Parts** | off | See [Manufacturer and Supplier Data](#manufacturer-and-supplier-data). |
+| **Supplier Field Parameter** | not set | See [Manufacturer and Supplier Data](#manufacturer-and-supplier-data). |
+| **Include Units in Parameters** | on | Append the unit to parameter values. |
+| **Hide Inactive Parts** | on | Leave inactive parts out of the KiCad part lists. |
+| **Hide Template Parts** | off | Leave template parts out of the KiCad part lists. |
 
 ## Adding Categories to KiCad
 
@@ -218,6 +242,17 @@ The plugin allows you to set default values when the child part lacks specific d
 
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_add_category.png)
 
+For each part, the first of these which is set is used:
+
+| KiCad value | Taken from |
+| ----------- | ---------- |
+| Symbol | the part's **Symbol Parameter**, the category's default symbol, the **Backup KiCad Symbol** |
+| Footprint | the part's footprint parameter (the category's **Footprint Parameter Template**, otherwise the **Footprint Parameter** setting), the category's default footprint |
+| Reference | the part's **Reference Parameter**, the category's default reference (`X` if the part is in no KiCad category) |
+| Value | the IPN if **Include IPN** is set to *Include as Value*, the part's **Value Parameter**, the category's **Default Value Parameter Template**, the part name |
+
+**Datasheets:** to link a datasheet in KiCad, attach it to the part with the comment `datasheet`.
+
 ### Utilizing Footprint Parameter Mapping
 
 If you have existing Footprint/Package Type parameters assigned to your components and prefer not to define a separate KiCad Footprint Parameter for them, you can leverage the Footprint Parameter Mapping functionality to establish a connection to KiCad Footprint names. Simply incorporate the desired mappings into the KiCad category:
@@ -238,20 +273,39 @@ By default, setting a parameter named `Kicad_Visible_Fields` with comma-separate
 
 The parameter name used to check field visibility can be changed in settings. This parameter will not be visible from KiCad.
 
-### Rename KiCad Fields
+### Excluding Parts
 
-By default, the fields sent to KiCad use the InvenTree names: `IPN`, `Part URL`, the part parameter names (e.g. `Tolerance`), and, with manufacturer data enabled, `Manufacturer_1`, `MPN_1`, `Supplier_1_1`, `SPN_1_1`, and so on. If your libraries or BOM tools expect different names, you can rename these fields in the **KiCad Field Names** table of the **Plugin Configuration** panel on the plugin's settings page. Nothing changes until you add a row.
+To exclude single parts from the BOM, the board or the simulation, create a parameter for each, select it in the **BOM Exclusion Parameter**, **Board Exclusion Parameter** or **Simulation Exclusion Parameter** setting, and set it to `True` on the parts to be excluded. All other parts are included.
 
-Start typing in the left column to pick from the known field and parameter names. Changes are saved automatically.
+### Manufacturer and Supplier Data
+
+With **Add Manufacturer Data to KiCad Parts** enabled, the manufacturers, MPNs, suppliers and SKUs of a part are added to its (hidden) fields, as `Manufacturer_1`, `MPN_1`, `Supplier_1_1`, `SPN_1_1` and so on.
+
+To only include some suppliers, select them in the **Plugin Configuration** panel. Without a selection, all suppliers are included.
+
+![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/supplier_selection.png)
+
+A supplier can also get a field with a fixed name, e.g. `LCSC Part #`: create a parameter for companies, select it in the **Supplier Field Parameter** setting and set its value on the supplier. The SKUs of this supplier are then sent in that field instead of `Supplier_x` / `SPN_x`.
+
+### KiCad Field Mapping
+
+By default, the fields sent to KiCad use the InvenTree names: `IPN`, `Part URL`, the part parameter names (e.g. `Tolerance`), and, with manufacturer data enabled, `Manufacturer_1`, `MPN_1`, `Supplier_1_1`, `SPN_1_1`, and so on. If your libraries or BOM tools expect different names or other values, use the **KiCad Field Mapping** table in the **Plugin Configuration** panel on the plugin's settings page. Nothing changes until you add a row.
+
+Each row has a source on the left and a KiCad field name on the right. The source is either:
+
+- **a field name**, e.g. `IPN`: the field is **renamed** to the KiCad field name, or
+- **a template**, e.g. `{part.IPN}`: the KiCad field is **filled** with the template's value. Templates can use any [part value or parameter](#formatting), e.g. `{part.keywords}` or `{param[Tolerance]}`, mixed with text, e.g. `{part.name} rev {part.revision}`.
+
+Start typing in the left column to pick from the known field names, or type `{` to pick a part value or parameter. Below each row, the panel shows what it does, and for templates an example value. Changes are saved automatically.
 
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/field_mapping.png)
 
-#### Example
+#### Example: Renaming Fields
 
 Say your company calls the internal part number `SKU`, links to InvenTree with a `Link` field, uses a short `Tol` field, and has a single manufacturer per part. You'd enter:
 
-| InvenTree field | KiCad field |
-| --------------- | ----------- |
+| Source | KiCad field |
+| ------ | ----------- |
 | `IPN` | `SKU` |
 | `Part URL` | `Link` |
 | `Tolerance` | `Tol` |
@@ -290,19 +344,66 @@ After:
 }
 ```
 
-**Migrating from a database library:** if your existing schematics link symbols through a field such as `Part Number`, enable **Include IPN** and map `IPN` → `Part Number`. The IPN then arrives in the field your symbols already use, so updating symbols from the library keeps working.
+#### Example: Filling Fields from Templates
+
+Templates add fields the plugin doesn't send by default, and can set the KiCad fields `value`, `description`, `keywords` and `datasheet`. No other setting is needed, e.g. `SKU` works without **Include IPN**:
+
+| Source | KiCad field | Result for the part above |
+| ------ | ----------- | ------------------------- |
+| `{part.IPN}` | `SKU` | `R-0001` |
+| `{param[Manufacturer Code]}` | `MPN` | the part's `Manufacturer Code` parameter |
+| `{part.category}` | `Category` | `Electronics/Passives/Resistors` |
+| `{part.keywords}` | `keywords` | the part's keywords (replaces KiCad's keywords) |
+| `{part.name} rev {part.revision}` | `description` | `RES-10K-0603 rev A` (replaces KiCad's description) |
+
+New fields are hidden in the schematic (`"visible": "False"`); when a template replaces an existing field, that field keeps its visibility. A parameter the part doesn't have is empty, so the field is still sent.
+
+**Migrating from a database library:** if your existing schematics use a field such as `Part Number` for the internal part number, map `{part.IPN}` → `Part Number` (or rename `IPN` → `Part Number` with **Include IPN** enabled). To keep the link of placed symbols to the library as well, see [Part Name / Symbol Link](#part-name--symbol-link).
 
 #### Rules
 
 - Field names are matched case-insensitively (`ipn` matches `IPN`).
-- The KiCad fields `value`, `footprint`, `datasheet`, `reference`, `description`, `keywords` and the `InvenTree` part ID field can't be renamed, and can't be used as a new name.
-- Each field can only be renamed once, and each new name can only be used once. Renaming a field to a name another field already has is skipped, so no data is overwritten.
+- Renaming: the KiCad fields `value`, `footprint`, `datasheet`, `reference`, `description`, `keywords` and the `InvenTree` part ID field can't be renamed, and can't be used as a new name. Renaming a field to a name another field already has is skipped, so no data is overwritten.
+- Templates can fill any field except `footprint`, `reference` (use the **Footprint Parameter** / **Reference Parameter** settings) and `InvenTree`. A template replaces a field of the same name.
+- Each source can only be renamed once, and each KiCad field name can only be used once.
+- `{part.stock}` needs **Display Available Stock**, and `{part.used_in}` is slow (see [Formatting](#formatting)).
 - Field visibility (`Kicad_Visible_Fields` and its global setting) keeps using the original parameter names.
-- Symbols already placed in a schematic keep their old field names until they are updated from the library.
+- Symbols already placed in a schematic keep their old fields until they are updated from the library.
+
+### Part Name / Symbol Link
+
+KiCad links a placed symbol to the library through the part name sent by the plugin (`<library nickname>:<part name>`). By default this is the part name, or the IPN with **Use IPN Instead of Name** enabled.
+
+The **Part Name Template** lets you use any other value, with the same template values as above. This is useful when migrating from a KiCad database library, whose symbols are linked by a key column:
+
+| Part Name Template | Part name in KiCad |
+| ------------------ | ------------------ |
+| *(empty, default)* | the part name, or the IPN (see above) |
+| `{part.IPN}` | `R-0001` |
+| `{param[Legacy ID]}` | the part's `Legacy ID` parameter, e.g. the key of your old database library |
+| `{part.IPN}_{part.revision}` | `R-0001_A` |
+
+![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/name_template.png)
+
+The **Plugin Configuration** panel on the plugin's settings page has an editor for the template: typing `{` lists the available values, a preview using an example part is shown below, and **Save** stores it. The **▼** button lists them too. If the template is empty for a part (e.g. the parameter is missing), that part falls back to the default name.
+
+**Please Note:**
+- Changing the part name breaks the library link of symbols already placed in schematics, unless the new names match the old links.
+- Part names should be unique, as KiCad looks parts up by name.
 
 ## Creating User Access Tokens
 
-Return to the administrative backend, navigate to the USER model, and access API Tokens. Select "ADD API Token" to generate a token designated for a specific user. It's crucial to highlight the importance of creating separate tokens for each user, rather than using a universal token for everyone.
+KiCad accesses InvenTree with an API token. Create a separate token for each user, rather than using one token for everyone.
+
+Each user can get their own token from the InvenTree API, using their user name and password:
+
+```
+curl -u <username> "https://inventree.server.url/api/user/token/?name=kicad"
+```
+
+The response contains the token (`"token": "inv-..."`). Keep it safe, it gives access to InvenTree as that user.
+
+Administrators can see and revoke the existing tokens in the admin backend under **API Tokens** (URL: `https://inventree.server.url/admin/users/apitoken/`). The tokens are masked there.
 
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_tokens.png)
 
@@ -332,7 +433,7 @@ Below is an example config which should help you get started reasonably quickly.
 
 ## Add the HTTP library to KiCad
 
-Inside KiCad's project manager, navigate to `Preferences -> Manage Symbol Libraries` and click on it. Add a GLobal Library by pressing the folder in the bottom left corner.
+Inside KiCad's project manager, navigate to `Preferences -> Manage Symbol Libraries` and click on it. Add a Global Library by pressing the folder in the bottom left corner.
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/add_symbol_lib.png)
 
 When choosing the `.kicad_httplib` file, KiCad will automatically detect that it is a HTTP lib file and only a Nickname needs to be set.
@@ -342,11 +443,17 @@ It's recommended to put a **#** as prefix to make sure it is at the top of the l
 ## Display Stock Information in KiCad
 If activated KiCad will show stock data inside the symbol chooser. The data will be updated whenever the set category timeout expires ([`timeout_categories_seconds`](#kicad-http-library-file)). 
 
+Enable **Display Available Stock** in the plugin settings:
+
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/stock_data_settings.png)
 
 **Please Note:** Due to recent KiCad changes, the stock information is **NOW** transferred into the schematic.
 
-Users have the option to determine the presentation style of stock data through the **Stock Count Display Format** as shown above. In this setting, {0} represents the item description, while {1} represents the stock information as a numerical value. Using those placeholders, users can customize how this data is merged and showcased according to their preferences. An example of how this would look is shown below. 
+The **Stock Count Display Format** defines how the stock is shown. It is edited in the **Plugin Configuration** panel (see [Format Editor](#format-editor)):
+
+![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/stock_format.png)
+
+In this format, `{part.description}` (or `{0}`) is the part description and `{part.stock}` (or `{1}`) the stock count. An example of how this looks in KiCad:
 
 ![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/stock_data.png)
 
@@ -360,8 +467,17 @@ The following part attributes are available, used as `{part.<parameter>}` (e.g. 
 | `IPN`         | `str`     | The internal part number. |
 | `description` | `str`     | The part’s description (equivalent to `{0}`). |
 | `revision`    | `str`     | The part’s revision. |
-| `stock`       | `Decimal` | The unallocated stock count for this part (equivalent to `{1}`). |
+| `keywords`    | `str`     | The part’s keywords. |
+| `units`       | `str`     | The part’s units. |
+| `link`        | `str`     | The part’s external link. |
+| `category`    | `str`     | The full category path, e.g. `Electronics/Passives/Resistors`. |
+| `pk`          | `int`     | The part’s ID in InvenTree. |
+| `stock`       | `Decimal` | The unallocated stock count for this part (equivalent to `{1}`). Only available with **Display Available Stock** enabled. |
 | `used_in`     | `int`     | The number of assemblies whose BOM uses this part. |
+
+Part parameters are available as `{param[<parameter name>]}`, e.g. `{param[Tolerance]}` (matched case-insensitively; empty if the part doesn't have the parameter).
+
+These values work in the **Stock Count Display Format**, in [KiCad Field Mapping](#kicad-field-mapping) templates and in the [Part Name Template](#part-name--symbol-link).
 
 **Note:** `part.used_in` is only looked up if `{part.used_in}` is part of the format. It uses the same count as InvenTree (including variants, substitutes and inherited BOMs), which requires several additional database queries for every part in a KiCad part list. Large categories can therefore load noticeably slower when it is used. Leave it out of the format if you don't need it; without it, no additional queries are made.
 
@@ -373,6 +489,8 @@ For example: `{part.stock:.0f}`. Here, (`:.0f`) formats the number as a floating
 ### Format Editor
 
 When **Display Available Stock** is enabled, the **Plugin Configuration** panel on the plugin's settings page provides an editor for the **Stock Count Display Format**. Typing `{` lists the available placeholders (insert one with the arrow keys and `Enter`/`Tab`, or by clicking it). A preview using an example part is shown below the input, and the format is saved automatically once it is valid.
+
+All template inputs turn red, with the reason, for a syntax error or a placeholder or parameter which doesn't exist.
 
 ### Legacy Format
 Still supported: `{0}` and `{1}` which will display as:  {1} Stock information, {0} description of the part.
