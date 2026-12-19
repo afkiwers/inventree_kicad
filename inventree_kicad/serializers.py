@@ -5,6 +5,7 @@ from common.models import Parameter
 from company.models import Company, ManufacturerPart, SupplierPart
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from InvenTree.helpers import decimal2string, str2bool
 from InvenTree.helpers_model import construct_absolute_url
@@ -1040,8 +1041,26 @@ class KicadCategorySerializer(serializers.ModelSerializer):
     name = serializers.CharField(source="pathstring", read_only=True)
 
 
+class FootprintMappingSerializer(serializers.ModelSerializer):
+    """A footprint mapping, nested in its KiCad category"""
+
+    class Meta:
+        """Metaclass defining serializer fields"""
+
+        model = FootprintParameterMapping
+        fields = ["parameter_value", "kicad_footprint"]
+
+
 class KicadDetailedCategorySerializer(serializers.ModelSerializer):
-    """Custom model serializer for a single KiCad category instance"""
+    """Custom model serializer for a single KiCad category instance
+
+    "footprint_mappings" is optional when writing: if it is sent, it replaces all mappings
+    of the category, otherwise they are left unchanged.
+    """
+
+    footprint_mappings = FootprintMappingSerializer(
+        source="footprintparametermapping_set", many=True, required=False
+    )
 
     class Meta:
         """Metaclass defining serializer fields"""
@@ -1055,7 +1074,51 @@ class KicadDetailedCategorySerializer(serializers.ModelSerializer):
             "default_reference",
             "default_value_parameter_template",
             "footprint_parameter_template",
+            "footprint_mappings",
         ]
+
+    def validate_footprint_mappings(self, mappings):
+        """Each parameter value can only be mapped once per category."""
+        values = set()
+
+        for mapping in mappings:
+            value = mapping["parameter_value"]
+
+            if value in values:
+                raise serializers.ValidationError(
+                    f"The parameter value '{value}' is mapped more than once"
+                )
+
+            values.add(value)
+
+        return mappings
+
+    @transaction.atomic
+    def create(self, validated_data):
+        """Create the category together with its footprint mappings."""
+        mappings = validated_data.pop("footprintparametermapping_set", None)
+        category = super().create(validated_data)
+        self.set_footprint_mappings(category, mappings)
+        return category
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        """Update the category, and its footprint mappings if they are provided."""
+        mappings = validated_data.pop("footprintparametermapping_set", None)
+        category = super().update(instance, validated_data)
+        self.set_footprint_mappings(category, mappings)
+        return category
+
+    @staticmethod
+    def set_footprint_mappings(category, mappings):
+        """Replace the footprint mappings of the category (None = leave unchanged)."""
+        if mappings is None:
+            return
+
+        FootprintParameterMapping.objects.filter(kicad_category=category).delete()
+
+        for mapping in mappings:
+            FootprintParameterMapping.objects.create(kicad_category=category, **mapping)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

@@ -68,7 +68,7 @@ Click on the plugin to open it and proceed with the setup.
 The plugin is configured in two sections of this page:
 
 - **Plugin Settings**: the options listed below.
-- **Plugin Configuration** (closed by default, click to open it): [supplier selection](#manufacturer-and-supplier-data), [stock format](#display-stock-information-in-kicad), [part name template](#part-name--symbol-link) and [field mapping](#kicad-field-mapping).
+- **Plugin Configuration** (closed by default, click to open it): [KiCad categories](#adding-categories-to-kicad), [supplier selection](#manufacturer-and-supplier-data), [stock format](#display-stock-information-in-kicad), [part name template](#part-name--symbol-link) and [field mapping](#kicad-field-mapping).
 
 ### Settings Reference
 
@@ -91,14 +91,19 @@ The plugin is configured in two sections of this page:
 
 ## Adding Categories to KiCad
 
-Navigate to the admin backend (URL: https://inventree.server.url/admin/inventree_kicad/), and scroll down until you find the **INVENTREE_KICAD** section. Within this section, click on **KiCad Categories**.
-If the section is not visible, ensure you've enabled the "Enable URL integration" and "Enable app integration" options in the Plugin Settings and run a database migration. If you still can't see those inventree_kicad tables, check your user; you might lack permissions to access those.
+Open the plugin in InvenTree (Admin Center, **Plugins**, **KiCadLibraryPlugin**) and go to **Plugin Configuration**. The **KiCad Categories** table lists the categories which are visible in KiCad's Symbol Chooser dialog. Use **Add category** or **Edit** to set the default symbol, footprint, reference and parameters, together with the [footprint mappings](#utilizing-footprint-parameter-mapping). Nothing is changed until you press **Save**.
 
-![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_model.png)
+![KiCad Categories table in the plugin configuration](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/kicad_categories.png)
 
-Once opened the "KiCad Categories" model, you'll have the option to add new categories which, once added, will be visible in KiCad's Symbol Chooser dialog.
+**Add category** and **Edit** open this dialog:
 
-![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_add_change_categories.png)
+![Dialog to edit a KiCad category and its footprint mappings](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/kicad_category_dialog.png)
+
+**Delete** removes a category from KiCad, together with its footprint mappings. The InvenTree part category and its parts are kept.
+
+Changing categories requires the corresponding permissions for KiCad categories (superusers have them).
+
+If **Plugin Configuration** or its categories don't show up, check that **URL Integration** and **App Integration** are enabled (see [Installing the Plugin](#installing-the-plugin)) and that the database migrations have run.
 
 ### Adding Categories to KiCad via REST API
 Alternatively you can use the REST API to add categories to KiCad. 
@@ -132,7 +137,10 @@ Returns
       "id": 8,
       "name": "Footprint",
       ...
-    }
+    },
+    "footprint_mappings": [
+      {"parameter_value": "0603", "kicad_footprint": "Capacitor_SMD:C_0603_1608Metric"}
+    ]
   },
   {
     "pk": 1,
@@ -205,7 +213,10 @@ JSON data:
     "default_footprint": "",                   // optional
     "default_reference": "",                   // optional
     "default_value_parameter_template": null,  // optional
-    "footprint_parameter_template": null       // optional
+    "footprint_parameter_template": null,      // optional
+    "footprint_mappings": [                    // optional
+        {"parameter_value": "0603", "kicad_footprint": "Resistor_SMD:R_0603_1608Metric"}
+    ]
 }
 ```
 
@@ -227,6 +238,8 @@ The request data only has to contain the values you want to change, e. g.:
 
 *Note:* The parameter templates can be set either via `id`, or `name`. Set the value to a `number` or `string` respectively.
 
+*Note:* If `footprint_mappings` is sent, it replaces all footprint mappings of the category (`[]` removes them). If it is left out, the mappings are not changed.
+
 #### Delete Category
 To remove a category from KiCad call
 
@@ -240,28 +253,22 @@ without any data, where `<id>` is the KiCad category id.
 
 The plugin allows you to set default values when the child part lacks specific details regarding the KiCad symbol, footprint, or reference. This feature is particularly useful when dealing with components such as resistors or capacitors, as they often share the same symbols, reducing the need for repetitive data entry.
 
-![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_add_category.png)
-
 For each part, the first of these which is set is used:
 
 | KiCad value | Taken from |
 | ----------- | ---------- |
 | Symbol | the part's **Symbol Parameter**, the category's default symbol, the **Backup KiCad Symbol** |
-| Footprint | the part's footprint parameter (the category's **Footprint Parameter Template**, otherwise the **Footprint Parameter** setting), the category's default footprint |
+| Footprint | the part's footprint parameter (the category's **Footprint Parameter**, otherwise the **Footprint Parameter** setting), the category's default footprint |
 | Reference | the part's **Reference Parameter**, the category's default reference (`X` if the part is in no KiCad category) |
-| Value | the IPN if **Include IPN** is set to *Include as Value*, the part's **Value Parameter**, the category's **Default Value Parameter Template**, the part name |
+| Value | the IPN if **Include IPN** is set to *Include as Value*, the part's **Value Parameter**, the category's **Default Value Parameter**, the part name |
 
 **Datasheets:** to link a datasheet in KiCad, attach it to the part with the comment `datasheet`.
 
 ### Utilizing Footprint Parameter Mapping
 
-If you have existing Footprint/Package Type parameters assigned to your components and prefer not to define a separate KiCad Footprint Parameter for them, you can leverage the Footprint Parameter Mapping functionality to establish a connection to KiCad Footprint names. Simply incorporate the desired mappings into the KiCad category:
+If you have existing Footprint/Package Type parameters assigned to your components and prefer not to define a separate KiCad Footprint Parameter for them, you can leverage the Footprint Parameter Mapping functionality to establish a connection to KiCad Footprint names. Simply add the desired mappings under **Footprint Mappings** in the [category dialog](#adding-categories-to-kicad).
 
-![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_footprint_mappings.png)
-
-Additionally, you can combine this with the per-category "Footprint Parameter Template" override to utilize a different parameter for mapping purposes.
-
-![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_footprint_parameter_override.png)
+Additionally, you can combine this with the per-category **Footprint Parameter** to utilize a different parameter for mapping purposes.
 
 ### Setting Default Visibility of Footprint Parameters
 
@@ -395,17 +402,24 @@ The **Plugin Configuration** panel on the plugin's settings page has an editor f
 
 KiCad accesses InvenTree with an API token. Create a separate token for each user, rather than using one token for everyone.
 
-Each user can get their own token from the InvenTree API, using their user name and password:
+Each user can create their own token in InvenTree:
+
+1. Open **User Settings** (from the menu under your user name), go to **Security** and open **Access Tokens**.
+2. Click the **+** button, enter a name such as `kicad` and click **Submit**.
+
+   ![Generate Token dialog](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/generate_token.png)
+
+3. Copy the token (`inv-...`) straight away, as it is only shown once. Keep it safe, it gives access to InvenTree as that user.
+
+The **Access Tokens** table lists your tokens and when they expire. To stop a token from working, choose **Revoke** in its `...` menu.
+
+![Access Tokens table in the user settings](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/user_access_tokens.png)
+
+A token can also be requested from the API, using the user name and password:
 
 ```
 curl -u <username> "https://inventree.server.url/api/user/token/?name=kicad"
 ```
-
-The response contains the token (`"token": "inv-..."`). Keep it safe, it gives access to InvenTree as that user.
-
-Administrators can see and revoke the existing tokens in the admin backend under **API Tokens** (URL: `https://inventree.server.url/admin/users/apitoken/`). The tokens are masked there.
-
-![image](https://raw.githubusercontent.com/afkiwers/inventree_kicad/main/images/admin_tokens.png)
 
 ## KiCad HTTP Library File
 

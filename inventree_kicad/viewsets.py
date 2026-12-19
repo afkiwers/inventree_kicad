@@ -431,13 +431,12 @@ class CategoryApi(rest_viewsets.ViewSet):
         return response.Response(serializer.data)
 
     def create(self, request):
-        from common.models import ParameterTemplate
         from part.models import PartCategory
 
         part_category = get_object_or_404(PartCategory, pk=request.data.get("category"))
 
-        validated_data = {
-            "category": part_category,
+        data = {
+            "category": part_category.pk,
             "default_symbol": request.data.get("default_symbol", ""),
             "default_footprint": request.data.get("default_footprint", ""),
             "default_reference": request.data.get("default_reference", ""),
@@ -449,14 +448,18 @@ class CategoryApi(rest_viewsets.ViewSet):
             "default_value_parameter_template",
             "footprint_parameter_template",
         ]:
-            key = "name" if isinstance(request.data.get(parameter), str) else "pk"
-            validated_data[parameter] = ParameterTemplate.objects.filter(**{
-                key: request.data.get(parameter)
-            }).first()
+            data[parameter] = self.get_part_parameter_id_by_name(
+                request.data.get(parameter)
+            )
 
-        serializer = serializers.KicadDetailedCategorySerializer()
-        created_category = serializer.create(validated_data)
+        if "footprint_mappings" in request.data:
+            data["footprint_mappings"] = request.data["footprint_mappings"]
 
+        serializer = self.get_serializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        created_category = serializer.save()
+
+        # Without the request context, related objects are returned nested
         serializer = serializers.KicadDetailedCategorySerializer(created_category)
 
         return response.Response(serializer.data)
