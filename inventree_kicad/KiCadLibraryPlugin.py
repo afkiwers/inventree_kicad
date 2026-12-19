@@ -260,6 +260,7 @@ class KiCadLibraryPlugin(UrlsMixin, AppMixin, SettingsMixin, InvenTreePlugin):
     def get_admin_context(self) -> dict:
         """Context data for the custom settings panel."""
         return {
+            "category_url": f"/{self.base_url}api/category/",
             "supplier_filter_url": f"/{self.base_url}api/supplier-filter/",
             "field_mapping_url": f"/{self.base_url}api/field-mapping/",
             "enable_setting_url": f"/api/plugins/{self.slug}/settings/KICAD_ENABLE_MANUFACTURER_DATA/",

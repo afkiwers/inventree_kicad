@@ -1,6 +1,8 @@
 /**
  * Custom settings panel for the KiCad Library plugin.
  *
+ * - KiCad categories: table and dialog to set up the categories shown in KiCad, see
+ *   kicad_categories.js.
  * - Supplier selection: lets the user select which suppliers are included in the KiCad
  *   manufacturer / supplier data. The selection is stored by the plugin
  *   (as plugin metadata) via the plugin's own supplier-filter API endpoint.
@@ -15,20 +17,12 @@
  * - Templates ({part.*}, {param[...]}) get autocompletion.
  */
 
-function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text ?? '';
-    return div.innerHTML;
-}
+import { renderCategoryEditor } from './kicad_categories.js';
+import { BUTTON_STYLE, INPUT_STYLE, escapeHtml } from './kicad_common.js';
 
 function isTrue(value) {
     return ['true', '1', 'yes', 'on'].includes(String(value).toLowerCase());
 }
-
-const INPUT_STYLE = `padding: 6px 10px; border-radius: 4px;
-    border: 1px solid var(--mantine-color-default-border, #ccc);
-    background: var(--mantine-color-body, #fff);
-    color: var(--mantine-color-text, inherit);`;
 
 // Placeholders for templates (without the braces), see templates.py
 const PART_PLACEHOLDERS = [
@@ -567,6 +561,7 @@ export function renderPluginSettings(target, data) {
 
     target.innerHTML = `
     <div style="display: flex; flex-direction: column; gap: 24px;">
+        <div data-role="category-section"></div>
         <div data-role="supplier-section"></div>
         <div data-role="stock-section"></div>
         <div data-role="name-section"></div>
@@ -574,6 +569,7 @@ export function renderPluginSettings(target, data) {
     </div>
     `;
 
+    renderCategoryEditor(target.querySelector('[data-role="category-section"]'), api, context);
     const stockEditor = renderStockFormatEditor(target.querySelector('[data-role="stock-section"]'), api, context);
     renderNameTemplateEditor(target.querySelector('[data-role="name-section"]'), api, context);
     renderFieldMappingEditor(target.querySelector('[data-role="field-mapping-section"]'), api, context);
@@ -969,11 +965,6 @@ function renderStockFormatEditor(section, api, context) {
 function renderFieldMappingEditor(section, api, context) {
     const mappingUrl = context.field_mapping_url ?? '/plugin/kicad-library-plugin/api/field-mapping/';
     const datalistId = `kicad-field-names-${Math.random().toString(36).slice(2)}`;
-
-    const BUTTON_STYLE = `padding: 4px 10px; border-radius: 4px; cursor: pointer;
-        border: 1px solid var(--mantine-color-default-border, #ccc);
-        background: var(--mantine-color-default, #fff);
-        color: var(--mantine-color-text, inherit);`;
 
     section.innerHTML = `
     <div style="display: flex; flex-direction: column; gap: 8px;">
